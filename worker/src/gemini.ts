@@ -1,0 +1,177 @@
+import { z } from 'zod';
+import { aiAnalysisSchema } from '../../src/lib/analysisSchema';
+import { ApiError } from './http';
+import { SYSTEM_PROMPT, buildUserPrompt } from './prompt';
+
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+type JsonObject = Record<string, JsonValue>;
+
+/** Słowa kluczowe JSON Schema, których Gemini nie obsługuje lub ignoruje — usuwamy je. */
+const UNSUPPORTED_KEYWORDS = new Set(['$schema', 'pattern', 'minLength', 'maxLength']);
+
+function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Dostosowuje JSON Schema z `z.toJSONSchema()` do podzbioru obsługiwanego przez Gemini:
+ *  - `anyOf: [X, {type: "null"}]` → X z `type: [X.type, "null"]` (zalecany zapis nullable),
+ *  - usuwa nieobsługiwane słowa kluczowe (`pattern`, `minLength`, …).
+ * Dzięki temu jedynym źródłem prawdy o strukturze pozostaje schemat Zod z `src/lib`.
+ */
+export function toGeminiSchema(schema: JsonValue): JsonValue {
+  if (Array.isArray(schema)) return schema.map(toGeminiSchema);
+  if (!isJsonObject(schema)) return schema;
+
+  const anyOf = schema.anyOf;
+  if (Array.isArray(anyOf) && anyOf.length === 2) {
+    const nonNull = anyOf.find((option) => !(isJsonObject(option) && option.type === 'null'));
+    const hasNull = anyOf.some((option) => isJsonObject(option) && option.type === 'null');
+    if (hasNull && isJsonObject(nonNull) && typeof nonNull.type === 'string') {
+      const { anyOf: _anyOf, ...rest } = schema;
+      return toGeminiSchema({ ...nonNull, ...rest, type: [nonNull.type, 'null'] });
+    }
+  }
+
+  const result: JsonObject = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (UNSUPPORTED_KEYWORDS.has(key)) continue;
+    // Wewnątrz `properties` klucze to nazwy pól, nie słowa kluczowe — nie filtrujemy ich.
+    result[key] =
+      key === 'properties' && isJsonObject(value)
+        ? Object.fromEntries(
+            Object.entries(value).map(([name, sub]) => [name, toGeminiSchema(sub)]),
+          )
+        : toGeminiSchema(value);
+  }
+  return result;
+}
+
+export const GEMINI_RESPONSE_SCHEMA = toGeminiSchema(z.toJSONSchema(aiAnalysisSchema) as JsonValue);
+
+const geminiResponseSchema = z.object({
+  candidates: z
+    .array(
+      z.object({
+        content: z
+          .object({
+            parts: z
+              .array(z.object({ text: z.string().optional(), thought: z.boolean().optional() }))
+              .optional(),
+          })
+          .optional(),
+        finishReason: z.string().optional(),
+      }),
+    )
+    .optional(),
+  promptFeedback: z.object({ blockReason: z.string().optional() }).optional(),
+});
+
+const BLOCKED_FINISH_REASONS = new Set([
+  'SAFETY',
+  'RECITATION',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+]);
+
+export interface GenerateOptions {
+  apiKey: string;
+  models: readonly string[];
+  text: string;
+  fetchFn: typeof fetch;
+  timeoutMs: number;
+}
+
+export interface GenerateResult {
+  analysis: unknown;
+  model: string;
+}
+
+function extractAnalysis(payload: unknown): unknown {
+  const parsed = geminiResponseSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new ApiError(502, 'AI_UPSTREAM_ERROR', 'Usługa AI zwróciła nieoczekiwaną odpowiedź.');
+  }
+
+  const { candidates, promptFeedback } = parsed.data;
+  const candidate = candidates?.[0];
+  if (promptFeedback?.blockReason || BLOCKED_FINISH_REASONS.has(candidate?.finishReason ?? '')) {
+    throw new ApiError(
+      422,
+      'AI_BLOCKED',
+      'Usługa AI odmówiła analizy tego dokumentu (filtr bezpieczeństwa).',
+    );
+  }
+
+  const text = (candidate?.content?.parts ?? [])
+    .filter((part) => part.thought !== true)
+    .map((part) => part.text ?? '')
+    .join('');
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    // Np. odpowiedź ucięta przez MAX_TOKENS. Frontend wykona 1 automatyczny retry.
+    throw new ApiError(502, 'AI_INVALID_OUTPUT', 'Usługa AI zwróciła niepoprawny JSON.');
+  }
+}
+
+/**
+ * Wywołuje Gemini (generateContent + Structured Output). Przy 429/5xx próbuje kolejnego modelu z listy —
+ * każdy model ma osobny limit darmowego planu, co zwiększa dostępność demo.
+ */
+export async function generateAnalysis(options: GenerateOptions): Promise<GenerateResult> {
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: [{ role: 'user', parts: [{ text: buildUserPrompt(options.text) }] }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseJsonSchema: GEMINI_RESPONSE_SCHEMA,
+      maxOutputTokens: 8192,
+    },
+  });
+
+  let lastStatus = 0;
+  for (const model of options.models) {
+    let response: Response;
+    try {
+      response = await options.fetchFn(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': options.apiKey },
+          body,
+          signal: AbortSignal.timeout(options.timeoutMs),
+        },
+      );
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'TimeoutError') {
+        throw new ApiError(
+          504,
+          'AI_TIMEOUT',
+          'Usługa AI nie odpowiedziała na czas. Spróbuj ponownie.',
+        );
+      }
+      throw new ApiError(502, 'AI_UPSTREAM_ERROR', 'Nie udało się połączyć z usługą AI.');
+    }
+
+    if (response.ok) {
+      return { analysis: extractAnalysis(await response.json()), model };
+    }
+
+    lastStatus = response.status;
+    // Logujemy tylko model i status — nigdy treści dokumentu ani klucza.
+    console.error(`Gemini ${model} responded with HTTP ${String(response.status)}`);
+    if (response.status !== 429 && response.status < 500) break;
+  }
+
+  if (lastStatus === 429) {
+    throw new ApiError(
+      429,
+      'AI_QUOTA_EXCEEDED',
+      'Wyczerpano limit darmowego API AI. Spróbuj ponownie później.',
+    );
+  }
+  throw new ApiError(502, 'AI_UPSTREAM_ERROR', 'Usługa AI jest chwilowo niedostępna.');
+}

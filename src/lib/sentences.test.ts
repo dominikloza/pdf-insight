@@ -45,6 +45,12 @@ describe('countSentences', () => {
     expect(countSentences('Strony nazwano „Zleceniodawcą”. „Wykonawca” świadczy usługi.')).toBe(2);
   });
 
+  it('liczy poprawnie prawdziwe podsumowanie z Gemini (regresja: daty i „r.” w środku zdania)', () => {
+    const summary =
+      'Umowa ramowa nr 14/2026 o wdrożenie i utrzymanie systemu CRM została zawarta w Gdańsku w dniu 12.03.2026 r. pomiędzy Nordwave Logistics sp. z o.o. a Kwadrat Software S.A. Wynagrodzenie ryczałtowe za realizację wdrożenia wynosi 184 500,00 zł netto, powiększone o podatek VAT w stawce 23%. Okres obowiązywania umowy ustalono od 1 kwietnia 2026 r. do 31 marca 2028 r. z możliwością automatycznego przedłużenia. Planowany termin uruchomienia produkcyjnego systemu przypada na 12 października 2026 r.';
+    expect(countSentences(summary)).toBe(4);
+  });
+
   it('obsługuje interpunkcję CJK', () => {
     expect(countSentences('这是第一句。这是第二句。这是第三句。')).toBe(3);
   });

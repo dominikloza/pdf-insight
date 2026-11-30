@@ -1,0 +1,26 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "pdf-insight-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+
+  // Jawne (niesekretne) ustawienia. Klucz API NIE trafia tutaj — tylko `wrangler secret put GEMINI_API_KEY`
+  // (produkcja) lub plik worker/.dev.vars (lokalnie, ignorowany przez git).
+  "vars": {
+    // Dokładne originy (bez ścieżki). GitHub Pages wysyła Origin: https://<user>.github.io
+    "ALLOWED_ORIGINS": "https://dominikloza.github.io,http://localhost:5173,http://localhost:4173",
+    // Kolejność = priorytet. Przy 429/5xx Worker próbuje następnego modelu (osobne limity darmowego planu).
+    "GEMINI_MODELS": "gemini-3.5-flash-lite,gemini-3.1-flash-lite",
+    "MAX_TEXT_CHARS": "120000",
+  },
+
+  // Podstawowy rate limiting per IP (CLAUDE.md §5.3). Okres może wynosić tylko 10 lub 60 s.
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 10, "period": 60 },
+    },
+  ],
+}

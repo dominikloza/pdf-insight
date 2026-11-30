@@ -7,7 +7,13 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['dist', 'coverage', 'node_modules']),
+  globalIgnores([
+    'dist',
+    'coverage',
+    'node_modules',
+    '**/.wrangler',
+    'worker/worker-configuration.d.ts',
+  ]),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -26,6 +32,8 @@ export default defineConfig([
       },
     },
     rules: {
+      // Pozwala pominąć klucz przez destrukturyzację: const { omit: _, ...rest } = obj.
+      '@typescript-eslint/no-unused-vars': ['error', { ignoreRestSiblings: true }],
       // CLAUDE.md §6: zakaz `any` i `console.log`.
       '@typescript-eslint/no-explicit-any': 'error',
       'no-console': ['error', { allow: ['warn', 'error'] }],
