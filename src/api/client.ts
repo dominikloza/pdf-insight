@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  aiAnalysisSchema,
+  aiAnalysisResponseSchema,
   mergeResultSchema,
   type AiAnalysis,
   type DocumentPart,
@@ -155,7 +155,7 @@ export function requestAnalysis(
   options: RequestOptions & { part?: DocumentPart },
 ): Promise<AnalysisResponse> {
   const payload = options.part ? { text, part: options.part } : { text };
-  return postValidated('/api/analyze', payload, aiAnalysisSchema, options);
+  return postValidated('/api/analyze', payload, aiAnalysisResponseSchema, options);
 }
 
 /** F-08: połączenie cząstkowych podsumowań w jedno — ta sama walidacja Zod i automatyczny retry. */
@@ -174,7 +174,7 @@ export function requestScan(
   request: ScanRequest,
   options: RequestOptions,
 ): Promise<AnalysisResponse> {
-  return postValidated('/api/analyze-scan', request, aiAnalysisSchema, {
+  return postValidated('/api/analyze-scan', request, aiAnalysisResponseSchema, {
     timeoutMs: CLIENT_SCAN_TIMEOUT_MS,
     ...options,
   });

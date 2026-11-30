@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { analysisResultSchema } from './analysisSchema';
+import { storedAnalysisResultSchema } from './analysisSchema';
 
 /**
  * F-09: historia ostatnich analiz w localStorage.
@@ -25,7 +25,8 @@ const historyEntrySchema = z.object({
   parts: z.number().int().positive().optional(),
   // F-10 (dodane później): opcjonalne z tego samego powodu.
   ocr: z.boolean().optional(),
-  result: analysisResultSchema,
+  // Wpisy sprzed przeniesienia amounts/dates na najwyższy poziom są uaktualniane przy odczycie.
+  result: storedAnalysisResultSchema,
 });
 
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;

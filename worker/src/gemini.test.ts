@@ -40,7 +40,7 @@ describe('GEMINI_RESPONSE_SCHEMA (generowany z Zod)', () => {
   it('zawiera wymagane pola, enum typu dokumentu, limity keyPoints i nullable', () => {
     expect(GEMINI_RESPONSE_SCHEMA).toMatchObject({
       type: 'object',
-      required: ['document', 'summary', 'keyPoints', 'entities', 'keywords'],
+      required: ['document', 'summary', 'keyPoints', 'entities', 'amounts', 'dates', 'keywords'],
       properties: {
         document: {
           properties: {
@@ -50,6 +50,9 @@ describe('GEMINI_RESPONSE_SCHEMA (generowany z Zod)', () => {
           },
         },
         keyPoints: { minItems: 3, maxItems: 7 },
+        entities: { required: ['organizations', 'people'] },
+        amounts: { type: 'array' },
+        dates: { type: 'array' },
       },
     });
   });

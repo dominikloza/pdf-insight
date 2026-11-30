@@ -5,9 +5,11 @@ import {
   buildAnalysisResult,
   type AiAnalysis,
   type AnalysisResult,
+  storedAnalysisResultSchema,
+  upgradeLegacyAnalysis,
 } from './analysisSchema';
 
-/** Przykład dokładnie z CLAUDE.md §4 (z podsumowaniem wydłużonym do 3 zdań). */
+/** Przykład dokładnie z briefu (sekcja 04), z podsumowaniem i punktami uzupełnionymi do minimum. */
 function validResult(): AnalysisResult {
   return {
     document: {
@@ -24,9 +26,9 @@ function validResult(): AnalysisResult {
     entities: {
       organizations: ['Przykład sp. z o.o.'],
       people: [],
-      amounts: [{ value: 12500.0, currency: 'PLN', context: 'wynagrodzenie' }],
-      dates: [{ date: '2026-10-01', context: 'termin płatności' }],
     },
+    amounts: [{ value: 12500.0, currency: 'PLN', context: 'wynagrodzenie' }],
+    dates: [{ date: '2026-10-01', context: 'termin płatności' }],
     keywords: ['serwis', 'SLA'],
   };
 }
@@ -58,7 +60,7 @@ function issuePaths(data: unknown): string[] {
 }
 
 describe('analysisResultSchema — poprawne dane', () => {
-  it('akceptuje przykład z CLAUDE.md §4', () => {
+  it('akceptuje przykład z briefu (sekcja 04)', () => {
     expect(analysisResultSchema.safeParse(validResult()).success).toBe(true);
   });
 
@@ -76,7 +78,7 @@ describe('analysisResultSchema — poprawne dane', () => {
   });
 
   it('akceptuje ujemne i ułamkowe kwoty (np. korekta faktury)', () => {
-    expect(issuePaths(withValue(['entities', 'amounts', 0, 'value'], -199.99))).toEqual([]);
+    expect(issuePaths(withValue(['amounts', 0, 'value'], -199.99))).toEqual([]);
   });
 
   it('usuwa nieznane klucze zamiast przepuszczać je dalej', () => {
@@ -91,13 +93,15 @@ describe('analysisResultSchema — brak danych jako null / []', () => {
     const data = validResult();
     data.document.title = null;
     data.document.date = null;
-    data.entities = { organizations: [], people: [], amounts: [], dates: [] };
+    data.entities = { organizations: [], people: [] };
+    data.amounts = [];
+    data.dates = [];
     data.keywords = [];
     expect(analysisResultSchema.safeParse(data).success).toBe(true);
   });
 
-  it('akceptuje null jako datę w entities.dates', () => {
-    expect(issuePaths(withValue(['entities', 'dates', 0, 'date'], null))).toEqual([]);
+  it('akceptuje null jako datę w dates', () => {
+    expect(issuePaths(withValue(['dates', 0, 'date'], null))).toEqual([]);
   });
 
   it('odrzuca brakujący klucz (brak informacji musi być jawnym null)', () => {
@@ -107,11 +111,12 @@ describe('analysisResultSchema — brak danych jako null / []', () => {
 
   it('odrzuca brakującą tablicę (brak informacji musi być jawnym [])', () => {
     expect(issuePaths(withValue(['entities', 'people'], undefined))).toEqual(['entities.people']);
+    expect(issuePaths(withValue(['dates'], undefined))).toEqual(['dates']);
     expect(issuePaths(withValue(['keywords'], undefined))).toEqual(['keywords']);
   });
 
   it('odrzuca null zamiast tablicy', () => {
-    expect(issuePaths(withValue(['entities', 'amounts'], null))).toEqual(['entities.amounts']);
+    expect(issuePaths(withValue(['amounts'], null))).toEqual(['amounts']);
   });
 
   it('odrzuca pusty tekst zamiast null', () => {
@@ -144,10 +149,8 @@ describe('analysisResultSchema — błędne daty', () => {
     expect(issuePaths(withValue(['document', 'date'], '2028-02-29'))).toEqual([]);
   });
 
-  it('odrzuca błędną datę w entities.dates', () => {
-    expect(issuePaths(withValue(['entities', 'dates', 0, 'date'], '1 października'))).toEqual([
-      'entities.dates.0.date',
-    ]);
+  it('odrzuca błędną datę w dates', () => {
+    expect(issuePaths(withValue(['dates', 0, 'date'], '1 października'))).toEqual(['dates.0.date']);
   });
 });
 
@@ -155,22 +158,20 @@ describe('analysisResultSchema — błędne waluty i kwoty', () => {
   it.each(['zł', 'pln', 'PLNN', 'ABC', '€', 'XXX', '', null])(
     'odrzuca currency = %j',
     (currency) => {
-      expect(issuePaths(withValue(['entities', 'amounts', 0, 'currency'], currency))).toEqual([
-        'entities.amounts.0.currency',
+      expect(issuePaths(withValue(['amounts', 0, 'currency'], currency))).toEqual([
+        'amounts.0.currency',
       ]);
     },
   );
 
   it.each(['EUR', 'USD', 'GBP', 'CHF'])('akceptuje currency = %j', (currency) => {
-    expect(issuePaths(withValue(['entities', 'amounts', 0, 'currency'], currency))).toEqual([]);
+    expect(issuePaths(withValue(['amounts', 0, 'currency'], currency))).toEqual([]);
   });
 
   it.each(['12500', '12 500,00 zł', Number.NaN, Number.POSITIVE_INFINITY])(
     'odrzuca value = %j',
     (value) => {
-      expect(issuePaths(withValue(['entities', 'amounts', 0, 'value'], value))).toEqual([
-        'entities.amounts.0.value',
-      ]);
+      expect(issuePaths(withValue(['amounts', 0, 'value'], value))).toEqual(['amounts.0.value']);
     },
   );
 });
@@ -228,9 +229,20 @@ describe('aiAnalysisSchema i buildAnalysisResult', () => {
     expect(aiAnalysisSchema.safeParse(validAi()).success).toBe(true);
   });
 
-  it('buduje pełny wynik zgodny ze schematem i z kolejnością kluczy z §4', () => {
+  it('buduje pełny wynik zgodny ze schematem i z kolejnością kluczy z briefu', () => {
     const result = buildAnalysisResult(validAi(), { fileName: 'umowa.pdf', pages: 4 });
     expect(result).toEqual(validResult());
+    // Brief: amounts i dates na najwyższym poziomie, entities = tylko organizacje i osoby.
+    expect(Object.keys(result)).toEqual([
+      'document',
+      'summary',
+      'keyPoints',
+      'entities',
+      'amounts',
+      'dates',
+      'keywords',
+    ]);
+    expect(Object.keys(result.entities)).toEqual(['organizations', 'people']);
     expect(Object.keys(result.document)).toEqual([
       'fileName',
       'pages',
@@ -245,5 +257,36 @@ describe('aiAnalysisSchema i buildAnalysisResult', () => {
     const aiWithExtras = { ...validAi(), document: { ...validAi().document, pages: 999 } };
     const parsed = aiAnalysisSchema.parse(aiWithExtras);
     expect(buildAnalysisResult(parsed, { fileName: 'a.pdf', pages: 2 }).document.pages).toBe(2);
+  });
+});
+
+describe('kompatybilność wstecz: amounts i dates wewnątrz entities (stary kształt)', () => {
+  function legacy(): Record<string, unknown> {
+    const { amounts, dates, entities, ...rest } = validResult();
+    return { ...rest, entities: { ...entities, amounts, dates } };
+  }
+
+  it('przenosi amounts i dates na najwyższy poziom, przed keywords', () => {
+    const upgraded = upgradeLegacyAnalysis(legacy());
+    expect(upgraded).toEqual(validResult());
+    expect(Object.keys(upgraded as object)).toEqual(Object.keys(validResult()));
+  });
+
+  it('stary wpis historii przechodzi walidację w nowym kształcie', () => {
+    const parsed = storedAnalysisResultSchema.parse(legacy());
+    expect(parsed.amounts).toEqual(validResult().amounts);
+    expect(parsed.entities).not.toHaveProperty('amounts');
+  });
+
+  it('nowy kształt i dane spoza schematu zostają bez zmian', () => {
+    const current = validResult();
+    expect(upgradeLegacyAnalysis(current)).toBe(current);
+    for (const value of [null, 'tekst', 42, [], { entities: null }]) {
+      expect(upgradeLegacyAnalysis(value)).toBe(value);
+    }
+  });
+
+  it('pełny schemat (bez migracji) odrzuca stary kształt', () => {
+    expect(issuePaths(legacy())).toEqual(['amounts', 'dates']);
   });
 });

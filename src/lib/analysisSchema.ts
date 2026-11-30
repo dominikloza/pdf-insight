@@ -3,12 +3,13 @@ import { ISO_4217_CODES, ISO_639_1_CODES } from './isoCodes';
 import { countSentences } from './sentences';
 
 /**
- * Schemat wyniku analizy (CLAUDE.md §4).
+ * Schemat wyniku analizy — struktura z briefu (sekcja 04 „Format wyniku”).
  *
  * Dwie warstwy:
  *  - `aiAnalysisSchema` — to, co generuje LLM. Nie zawiera `fileName` ani `pages`,
  *    bo te wartości zna frontend (nazwa pliku, liczba stron z pdf.js) — model nie powinien ich zgadywać.
- *  - `analysisResultSchema` — pełny wynik eksportowany do .json (dokładnie struktura z §4).
+ *  - `analysisResultSchema` — pełny wynik eksportowany do .json (dokładnie struktura z briefu:
+ *    `entities` = organizacje i osoby; `amounts` i `dates` na najwyższym poziomie, obok `keywords`).
  *
  * Zasady: brak informacji = `null` (pole pojedyncze) lub `[]` (tablica). Klucze są wymagane —
  * brakujący klucz to błąd, a nie „brak informacji”. Nieznane klucze są usuwane (domyślne zachowanie z.object).
@@ -98,15 +99,15 @@ export const aiAnalysisSchema = z.object({
       .array(nonEmptyString)
       .describe('Names of companies and institutions mentioned in the document.'),
     people: z.array(nonEmptyString).describe('Full names of people mentioned in the document.'),
-    amounts: z
-      .array(amountSchema)
-      .describe(
-        'Monetary amounts: numeric value (dot as decimal separator), ISO 4217 currency, short context.',
-      ),
-    dates: z
-      .array(dateEntitySchema)
-      .describe('Dates mentioned in the document as YYYY-MM-DD with short context.'),
   }),
+  amounts: z
+    .array(amountSchema)
+    .describe(
+      'Monetary amounts: numeric value (dot as decimal separator), ISO 4217 currency, short context.',
+    ),
+  dates: z
+    .array(dateEntitySchema)
+    .describe('Dates mentioned in the document as YYYY-MM-DD with short context.'),
   keywords: z
     .array(nonEmptyString)
     .describe('Up to 10 keywords describing the topic of the document.'),
@@ -189,7 +190,32 @@ export const scanRequestSchema = z.object({
 export type ScanImage = z.infer<typeof scanImageSchema>;
 export type ScanRequest = z.infer<typeof scanRequestSchema>;
 
-/** Łączy odpowiedź AI z faktami znanymi frontendowi. Kolejność kluczy zgodna z §4. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Poprzednia wersja kontraktu miała `amounts` i `dates` wewnątrz `entities`. Ta funkcja przenosi je
+ * na najwyższy poziom, zanim zadziała walidacja Zod — dzięki temu:
+ *  - wpisy historii zapisane w starym kształcie nadal się wczytują (F-09),
+ *  - frontend i Worker można wdrażać niezależnie (nowy frontend przyjmie odpowiedź starego Workera).
+ * Dane w nowym kształcie (albo inne niż obiekt) zwraca bez zmian — walidację i tak robi schemat.
+ */
+export function upgradeLegacyAnalysis(value: unknown): unknown {
+  if (!isRecord(value) || !isRecord(value.entities) || 'amounts' in value || 'dates' in value) {
+    return value;
+  }
+  const { amounts, dates, ...entities } = value.entities;
+  if (amounts === undefined && dates === undefined) return value;
+  const { keywords, ...rest } = value;
+  return { ...rest, entities, amounts, dates, keywords };
+}
+
+/** Odpowiedź AI z kompatybilnością wstecz (patrz `upgradeLegacyAnalysis`) — tylko do walidacji, nie dla modelu. */
+export const aiAnalysisResponseSchema = z.preprocess(upgradeLegacyAnalysis, aiAnalysisSchema);
+/** Pełny wynik z kompatybilnością wstecz — do odczytu historii. */
+export const storedAnalysisResultSchema = z.preprocess(upgradeLegacyAnalysis, analysisResultSchema);
+
+/** Łączy odpowiedź AI z faktami znanymi frontendowi. Kolejność kluczy zgodna z briefem. */
 export function buildAnalysisResult(
   ai: AiAnalysis,
   file: { fileName: string; pages: number },
@@ -199,6 +225,8 @@ export function buildAnalysisResult(
     summary: ai.summary,
     keyPoints: ai.keyPoints,
     entities: ai.entities,
+    amounts: ai.amounts,
+    dates: ai.dates,
     keywords: ai.keywords,
   });
 }

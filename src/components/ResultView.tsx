@@ -111,7 +111,7 @@ function useCopyFeedback(): [boolean, (text: string) => void] {
 /** F-05: czytelna prezentacja wyników, podgląd surowego JSON i pobranie pliku .json. */
 export function ResultView({ outcome, durationMs, savedAt, onReset }: ResultViewProps) {
   const { result, truncated, analyzedPages, parts, ocr } = outcome;
-  const { document, entities } = result;
+  const { document, entities, amounts, dates } = result;
   const [tab, setTab] = useState<TabKey>('results');
   const [copied, copy] = useCopyFeedback();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -224,11 +224,11 @@ export function ResultView({ outcome, durationMs, savedAt, onReset }: ResultView
             </Card>
 
             <Card title="Kwoty" delay={130}>
-              {entities.amounts.length === 0 ? (
+              {amounts.length === 0 ? (
                 <Empty />
               ) : (
                 <ul className="divide-y divide-line">
-                  {entities.amounts.map((amount, index) => (
+                  {amounts.map((amount, index) => (
                     <li
                       key={`${amount.context}-${String(index)}`}
                       className="flex items-baseline justify-between gap-4 py-2 first:pt-0 last:pb-0"
@@ -247,11 +247,11 @@ export function ResultView({ outcome, durationMs, savedAt, onReset }: ResultView
             </Card>
 
             <Card title="Daty" delay={160}>
-              {entities.dates.length === 0 ? (
+              {dates.length === 0 ? (
                 <Empty />
               ) : (
                 <ul className="divide-y divide-line">
-                  {entities.dates.map((entry, index) => (
+                  {dates.map((entry, index) => (
                     <li
                       key={`${entry.context}-${String(index)}`}
                       className="flex items-baseline justify-between gap-4 py-2 first:pt-0 last:pb-0"

@@ -8,7 +8,9 @@ const VALID: AiAnalysis = {
   document: { language: 'pl', type: 'umowa', title: 'Umowa', date: '2026-03-12' },
   summary: 'Zdanie pierwsze. Zdanie drugie. Zdanie trzecie.',
   keyPoints: ['a', 'b', 'c'],
-  entities: { organizations: [], people: [], amounts: [], dates: [] },
+  entities: { organizations: [], people: [] },
+  amounts: [],
+  dates: [],
   keywords: [],
 };
 
@@ -38,7 +40,7 @@ async function expectAppError(promise: Promise<unknown>, code: string): Promise<
   return error as AppError;
 }
 
-describe('requestAnalysis — walidacja Zod i automatyczny retry (CLAUDE.md §4)', () => {
+describe('requestAnalysis — walidacja Zod i automatyczny retry (brief, sekcja 04)', () => {
   it('poprawna odpowiedź → wynik po 1 próbie', async () => {
     fetchFn.mockResolvedValueOnce(ok(VALID));
     const result = await requestAnalysis('tekst', options());
@@ -46,6 +48,13 @@ describe('requestAnalysis — walidacja Zod i automatyczny retry (CLAUDE.md §4)
     const [url, init] = fetchFn.mock.calls[0] ?? [];
     expect(url).toBe('https://api.example.test/api/analyze');
     expect(init?.body).toBe(JSON.stringify({ text: 'tekst' }));
+  });
+
+  it('odpowiedź Workera w starym kształcie (amounts/dates w entities) → przyjęta bez retry', async () => {
+    const { amounts, dates, entities, ...rest } = VALID;
+    fetchFn.mockResolvedValueOnce(ok({ ...rest, entities: { ...entities, amounts, dates } }));
+    const result = await requestAnalysis('tekst', options());
+    expect(result).toEqual({ analysis: VALID, model: 'gemini-test', attempts: 1 });
   });
 
   it('niepoprawna odpowiedź → 1 automatyczny retry → sukces', async () => {

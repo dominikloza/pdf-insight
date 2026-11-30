@@ -18,7 +18,9 @@ const AI: AiAnalysis = {
   document: { language: 'pl', type: 'umowa', title: 'Umowa', date: '2026-03-12' },
   summary: 'Zdanie pierwsze. Zdanie drugie. Zdanie trzecie.',
   keyPoints: ['a', 'b', 'c'],
-  entities: { organizations: ['Firma sp. z o.o.'], people: [], amounts: [], dates: [] },
+  entities: { organizations: ['Firma sp. z o.o.'], people: [] },
+  amounts: [],
+  dates: [],
   keywords: ['umowa'],
 };
 

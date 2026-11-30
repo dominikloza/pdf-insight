@@ -17,7 +17,9 @@ function part(
     document: { language: 'pl', type: 'umowa', title: null, date: null, ...doc },
     summary: 'Zdanie pierwsze. Zdanie drugie. Zdanie trzecie.',
     keyPoints: ['a', 'b', 'c'],
-    entities: { organizations: [], people: [], amounts: [], dates: [] },
+    entities: { organizations: [], people: [] },
+    amounts: [],
+    dates: [],
     keywords: [],
     ...rest,
   };
@@ -80,17 +82,17 @@ describe('mergePartialAnalyses', () => {
           entities: {
             organizations: ['Nordwave Logistics sp. z o.o.'],
             people: ['Anna Kowalczyk'],
-            amounts: [],
-            dates: [],
           },
+          amounts: [],
+          dates: [],
         }),
         part({
           entities: {
             organizations: ['NORDWAVE LOGISTICS Sp. z o.o', 'Kwadrat Software S.A.'],
             people: ['Anna  Kowalczyk', 'Marek Zieliński'],
-            amounts: [],
-            dates: [],
           },
+          amounts: [],
+          dates: [],
         }),
       ],
       MERGED,
@@ -104,7 +106,7 @@ describe('mergePartialAnalyses', () => {
 
   it('ta sama firma z formą prawną i bez niej to jedna pozycja (pierwszy zapis wygrywa)', () => {
     const orgs = (organizations: string[]) =>
-      part({ entities: { organizations, people: [], amounts: [], dates: [] } });
+      part({ entities: { organizations, people: [] }, amounts: [], dates: [] });
     const result = mergePartialAnalyses(
       [
         orgs(['Nordwave Logistics sp. z o.o.', 'Kwadrat Software S.A.']),
@@ -129,25 +131,25 @@ describe('mergePartialAnalyses', () => {
           entities: {
             organizations: [],
             people: [],
-            amounts: [{ value: 184500, currency: 'PLN', context: 'wynagrodzenie' }],
-            dates: [],
           },
+          amounts: [{ value: 184500, currency: 'PLN', context: 'wynagrodzenie' }],
+          dates: [],
         }),
         part({
           entities: {
             organizations: [],
             people: [],
-            amounts: [
-              { value: 184500, currency: 'PLN', context: 'razem w harmonogramie' },
-              { value: 184500, currency: 'EUR', context: 'inna waluta' },
-            ],
-            dates: [],
           },
+          amounts: [
+            { value: 184500, currency: 'PLN', context: 'razem w harmonogramie' },
+            { value: 184500, currency: 'EUR', context: 'inna waluta' },
+          ],
+          dates: [],
         }),
       ],
       MERGED,
     );
-    expect(result.entities.amounts).toEqual([
+    expect(result.amounts).toEqual([
       { value: 184500, currency: 'PLN', context: 'wynagrodzenie' },
       { value: 184500, currency: 'EUR', context: 'inna waluta' },
     ]);
@@ -162,19 +164,14 @@ describe('mergePartialAnalyses', () => {
       }));
     const result = mergePartialAnalyses(
       [
-        part({ entities: { organizations: [], people: [], amounts: amounts(1), dates: [] } }),
-        part({ entities: { organizations: [], people: [], amounts: amounts(2), dates: [] } }),
+        part({ entities: { organizations: [], people: [] }, amounts: amounts(1), dates: [] }),
+        part({ entities: { organizations: [], people: [] }, amounts: amounts(2), dates: [] }),
       ],
       MERGED,
     );
-    expect(result.entities.amounts).toHaveLength(MERGED_ENTITY_LIMIT);
+    expect(result.amounts).toHaveLength(MERGED_ENTITY_LIMIT);
     // Najważniejsze pozycje obu fragmentów na początku.
-    expect(result.entities.amounts.slice(0, 4).map((a) => a.context)).toEqual([
-      '1-0',
-      '2-0',
-      '1-1',
-      '2-1',
-    ]);
+    expect(result.amounts.slice(0, 4).map((a) => a.context)).toEqual(['1-0', '2-0', '1-1', '2-1']);
   });
 
   it('daty bez wartości (null) deduplikowane po kontekście, nie zlewane w jedną', () => {
@@ -184,29 +181,29 @@ describe('mergePartialAnalyses', () => {
           entities: {
             organizations: [],
             people: [],
-            amounts: [],
-            dates: [
-              { date: null, context: 'po podpisaniu' },
-              { date: '2026-03-12', context: 'zawarcie' },
-            ],
           },
+          amounts: [],
+          dates: [
+            { date: null, context: 'po podpisaniu' },
+            { date: '2026-03-12', context: 'zawarcie' },
+          ],
         }),
         part({
           entities: {
             organizations: [],
             people: [],
-            amounts: [],
-            dates: [
-              { date: null, context: 'Po podpisaniu' },
-              { date: null, context: 'po odbiorze' },
-              { date: '2026-03-12', context: 'data umowy' },
-            ],
           },
+          amounts: [],
+          dates: [
+            { date: null, context: 'Po podpisaniu' },
+            { date: null, context: 'po odbiorze' },
+            { date: '2026-03-12', context: 'data umowy' },
+          ],
         }),
       ],
       MERGED,
     );
-    expect(result.entities.dates.map((d) => d.context)).toEqual([
+    expect(result.dates.map((d) => d.context)).toEqual([
       'po podpisaniu',
       'zawarcie',
       'po odbiorze',

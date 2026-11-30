@@ -48,7 +48,9 @@ function result(fileName: string): AnalysisResult {
     document: { fileName, pages: 2, language: 'pl', type: 'umowa', title: null, date: null },
     summary: 'Zdanie pierwsze. Zdanie drugie. Zdanie trzecie.',
     keyPoints: ['a', 'b', 'c'],
-    entities: { organizations: [], people: [], amounts: [], dates: [] },
+    entities: { organizations: [], people: [] },
+    amounts: [],
+    dates: [],
     keywords: [],
   };
 }
@@ -131,6 +133,21 @@ describe('historia — dane niezaufane i awarie magazynu', () => {
       JSON.stringify([...valid, tampered, { foo: 1 }, null, '<script>']),
     );
     expect(loadHistory(storage).map((e) => e.result.document.fileName)).toEqual(['dobry.pdf']);
+  });
+
+  it('wpis zapisany w starym kształcie (amounts/dates w entities) jest uaktualniany przy odczycie', () => {
+    addToHistory(storage, entry('stary.pdf'), at(1));
+    const [saved] = JSON.parse(storage.getItem(HISTORY_STORAGE_KEY) ?? '[]') as [
+      { result: AnalysisResult },
+    ];
+    const { amounts, dates, entities, ...rest } = saved.result;
+    const legacy = { ...saved, result: { ...rest, entities: { ...entities, amounts, dates } } };
+    storage.setItem(HISTORY_STORAGE_KEY, JSON.stringify([legacy]));
+
+    const [loaded] = loadHistory(storage);
+    expect(loaded?.result.document.fileName).toBe('stary.pdf');
+    expect(loaded?.result.amounts).toEqual(amounts);
+    expect(loaded?.result.entities).not.toHaveProperty('amounts');
   });
 
   it('wartość, która nie jest tablicą → pusta historia', () => {

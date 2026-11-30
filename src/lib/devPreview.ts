@@ -46,18 +46,18 @@ const DEMO: AnalysisResult = {
   entities: {
     organizations: ['Nordwave Logistics sp. z o.o.', 'Kwadrat Software S.A.'],
     people: ['Anna Kowalczyk', 'Marek Zieliński', 'Paweł Dąbrowski'],
-    amounts: [
-      { value: 184500, currency: 'PLN', context: 'wynagrodzenie za wdrożenie netto' },
-      { value: 12300, currency: 'PLN', context: 'abonament miesięczny netto' },
-      { value: 8600, currency: 'EUR', context: 'opłaty licencyjne rocznie' },
-      { value: 890, currency: 'USD', context: 'infrastruktura chmurowa miesięcznie' },
-    ],
-    dates: [
-      { date: '2026-03-12', context: 'zawarcie umowy' },
-      { date: '2026-10-12', context: 'planowany Go-live' },
-      { date: '2028-03-31', context: 'koniec okresu obowiązywania' },
-    ],
   },
+  amounts: [
+    { value: 184500, currency: 'PLN', context: 'wynagrodzenie za wdrożenie netto' },
+    { value: 12300, currency: 'PLN', context: 'abonament miesięczny netto' },
+    { value: 8600, currency: 'EUR', context: 'opłaty licencyjne rocznie' },
+    { value: 890, currency: 'USD', context: 'infrastruktura chmurowa miesięcznie' },
+  ],
+  dates: [
+    { date: '2026-03-12', context: 'zawarcie umowy' },
+    { date: '2026-10-12', context: 'planowany Go-live' },
+    { date: '2028-03-31', context: 'koniec okresu obowiązywania' },
+  ],
   keywords: ['umowa ramowa', 'CRM', 'wdrożenie', 'SLA', 'SaaS'],
 };
 
@@ -99,27 +99,27 @@ const WORST: AnalysisResult = {
       'نور الهدى عبد الرحمن',
       '👩🏽‍💻 Priya',
     ],
-    amounts: [
-      { value: 12345678.9, currency: 'EUR', context: 'Vergütung' },
-      { value: -42.5, currency: 'EUR', context: 'Gutschrift' },
-      { value: 0, currency: 'USD', context: 'Einrichtungsgebühr' },
-      {
-        value: 1.15,
-        currency: 'PLN',
-        context:
-          'https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved',
-      },
-      { value: 999999999.99, currency: 'JPY', context: 'x' },
-    ],
-    dates: [
-      { date: null, context: 'Inkrafttreten nach Unterzeichnung durch beide Parteien' },
-      { date: '2028-02-29', context: 'Schaltjahr' },
-      {
-        date: '1970-01-01',
-        context: 'bartholomew.fitzgerald@northwind-industries-holdings.example.com',
-      },
-    ],
   },
+  amounts: [
+    { value: 12345678.9, currency: 'EUR', context: 'Vergütung' },
+    { value: -42.5, currency: 'EUR', context: 'Gutschrift' },
+    { value: 0, currency: 'USD', context: 'Einrichtungsgebühr' },
+    {
+      value: 1.15,
+      currency: 'PLN',
+      context:
+        'https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved',
+    },
+    { value: 999999999.99, currency: 'JPY', context: 'x' },
+  ],
+  dates: [
+    { date: null, context: 'Inkrafttreten nach Unterzeichnung durch beide Parteien' },
+    { date: '2028-02-29', context: 'Schaltjahr' },
+    {
+      date: '1970-01-01',
+      context: 'bartholomew.fitzgerald@northwind-industries-holdings.example.com',
+    },
+  ],
   keywords: [
     'Benachrichtigungseinstellungen',
     'customer-feedback-from-enterprise-onboarding',
@@ -146,7 +146,9 @@ const EMPTY: AnalysisResult = {
   summary:
     'The document contains a short internal note. It lists three topics for discussion. No dates or amounts are mentioned.',
   keyPoints: ['Internal note', 'Three discussion topics', 'No decisions recorded'],
-  entities: { organizations: [], people: [], amounts: [], dates: [] },
+  entities: { organizations: [], people: [] },
+  amounts: [],
+  dates: [],
   keywords: [],
 };
 

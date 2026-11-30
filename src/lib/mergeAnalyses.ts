@@ -134,18 +134,18 @@ export function mergePartialAnalyses(
         entities.flatMap((e) => e.people),
         normalizeName,
       ),
-      // Ta sama kwota w tej samej walucie z kilku fragmentów to zwykle ta sama pozycja (np. suma w tabeli i w tekście).
-      amounts: uniqueBy(
-        interleave(entities.map((e) => e.amounts)),
-        (amount) => `${String(amount.value)}|${amount.currency}`,
-        MERGED_ENTITY_LIMIT,
-      ),
-      dates: uniqueBy(
-        interleave(entities.map((e) => e.dates)),
-        (entry) => entry.date ?? `null|${normalizeName(entry.context)}`,
-        MERGED_ENTITY_LIMIT,
-      ),
     },
+    // Ta sama kwota w tej samej walucie z kilku fragmentów to zwykle ta sama pozycja (np. suma w tabeli i w tekście).
+    amounts: uniqueBy(
+      interleave(parts.map((part) => part.amounts)),
+      (amount) => `${String(amount.value)}|${amount.currency}`,
+      MERGED_ENTITY_LIMIT,
+    ),
+    dates: uniqueBy(
+      interleave(parts.map((part) => part.dates)),
+      (entry) => entry.date ?? `null|${normalizeName(entry.context)}`,
+      MERGED_ENTITY_LIMIT,
+    ),
     keywords: mergeKeywords(parts),
   };
 }

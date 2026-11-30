@@ -10,7 +10,9 @@ const AI_ANALYSIS = {
   document: { language: 'pl', type: 'umowa', title: 'Umowa', date: '2026-09-01' },
   summary: 'Zdanie pierwsze. Zdanie drugie. Zdanie trzecie.',
   keyPoints: ['a', 'b', 'c'],
-  entities: { organizations: [], people: [], amounts: [], dates: [] },
+  entities: { organizations: [], people: [] },
+  amounts: [],
+  dates: [],
   keywords: [],
 };
 
