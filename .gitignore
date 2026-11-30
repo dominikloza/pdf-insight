@@ -1,0 +1,27 @@
+# Zależności i build
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Sekrety — NIGDY nie commitujemy plików .env (CLAUDE.md §5.1)
+.env
+.env.*
+!.env.example
+# Sekrety lokalne Cloudflare Workers (wrangler)
+.dev.vars
+.dev.vars.*
+.wrangler/
+
+# Logi
+logs/
+*.log
+npm-debug.log*
+
+# Edytory i system
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.local
