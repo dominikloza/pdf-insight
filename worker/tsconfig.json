@@ -21,6 +21,5 @@
     "noFallthroughCasesInSwitch": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["src", "../src/lib"],
-  "exclude": ["../src/lib/**/*.test.ts"]
+  "include": ["src"]
 }
