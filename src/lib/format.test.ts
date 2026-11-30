@@ -6,6 +6,7 @@ import {
   formatIsoDate,
   formatLanguage,
   formatPages,
+  formatRelativeDate,
   polishTypography,
   truncateMiddle,
 } from './format';
@@ -63,6 +64,20 @@ describe('formatFileSize', () => {
     [13_000_000, '12,4 MB'],
   ])('%i → %s', (bytes, expected) => {
     expect(plain(formatFileSize(bytes))).toBe(expected);
+  });
+});
+
+describe('formatRelativeDate (break-ui: po tygodniu data bezwzględna)', () => {
+  const now = new Date('2026-11-30T12:00:00Z');
+  it.each([
+    ['2026-11-30T11:59:40Z', 'przed chwilą'],
+    ['2026-11-30T11:55:00Z', '5 minut temu'],
+    ['2026-11-30T09:00:00Z', '3 godziny temu'],
+    ['2026-11-29T12:00:00Z', 'wczoraj'],
+    ['2026-11-26T12:00:00Z', '4 dni temu'],
+    ['2026-10-01T12:00:00Z', '1 października 2026'],
+  ])('%s → %s', (iso, expected) => {
+    expect(formatRelativeDate(iso, now)).toBe(expected);
   });
 });
 

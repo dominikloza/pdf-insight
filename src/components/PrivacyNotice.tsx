@@ -18,6 +18,10 @@ export function PrivacyNotice() {
           wykorzystywać przesłane treści do ulepszania swoich usług — nie wgrywaj dokumentów
           poufnych ani zawierających dane osobowe.
         </p>
+        <p className="max-w-[65ch]">
+          Wyniki ostatnich analiz zapisujemy wyłącznie lokalnie, w tej przeglądarce — możesz je
+          usunąć w każdej chwili.
+        </p>
       </div>
     </aside>
   );

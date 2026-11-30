@@ -3,6 +3,7 @@ import type { AnalysisOutcome } from '../lib/analyzeDocument';
 import { downloadJson, serializeResult } from '../lib/download';
 import {
   formatAmount,
+  formatDateTime,
   formatDocumentType,
   formatIsoDate,
   formatLanguage,
@@ -12,12 +13,14 @@ import {
   truncateMiddle,
 } from '../lib/format';
 import { Button } from './Button';
-import { CheckIcon, CopyIcon, DownloadIcon } from './icons';
+import { CheckIcon, ClockIcon, CopyIcon, DownloadIcon } from './icons';
 import { Tabs } from './Tabs';
 
 interface ResultViewProps {
   outcome: AnalysisOutcome;
   durationMs: number;
+  /** Ustawione, gdy wynik otwarto z historii (F-09). */
+  savedAt: string | null;
   onReset: () => void;
 }
 
@@ -106,7 +109,7 @@ function useCopyFeedback(): [boolean, (text: string) => void] {
 }
 
 /** F-05: czytelna prezentacja wyników, podgląd surowego JSON i pobranie pliku .json. */
-export function ResultView({ outcome, durationMs, onReset }: ResultViewProps) {
+export function ResultView({ outcome, durationMs, savedAt, onReset }: ResultViewProps) {
   const { result, truncated, analyzedPages } = outcome;
   const { document, entities } = result;
   const [tab, setTab] = useState<TabKey>('results');
@@ -124,10 +127,17 @@ export function ResultView({ outcome, durationMs, onReset }: ResultViewProps) {
         aria-labelledby="result-heading"
         className="rounded-3xl border border-line bg-surface p-5 animate-enter sm:p-8"
       >
-        <p className="flex items-center gap-1.5 text-sm font-medium text-success">
-          <CheckIcon className="size-4" strokeWidth={2.5} />
-          Analiza gotowa w {formatSeconds(durationMs)}
-        </p>
+        {savedAt ? (
+          <p className="flex items-center gap-1.5 text-sm font-medium text-muted">
+            <ClockIcon className="size-4" />Z historii · zapisano{' '}
+            <time dateTime={savedAt}>{formatDateTime(savedAt)}</time>
+          </p>
+        ) : (
+          <p className="flex items-center gap-1.5 text-sm font-medium text-success">
+            <CheckIcon className="size-4" strokeWidth={2.5} />
+            Analiza gotowa w {formatSeconds(durationMs)}
+          </p>
+        )}
         <h2
           id="result-heading"
           ref={headingRef}

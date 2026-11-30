@@ -11,6 +11,7 @@ export const PREVIEW_STATES = [
   'demo',
   'worst',
   'empty',
+  'saved',
   'processing',
   'retrying',
   'error',
@@ -149,10 +150,13 @@ function previewFile(name: string, size: number): File {
   return file;
 }
 
-function success(result: AnalysisResult, truncated = false): AnalysisState {
+function success(
+  result: AnalysisResult,
+  truncated = false,
+  savedAt: string | null = null,
+): AnalysisState {
   return {
     status: 'success',
-    file: previewFile(result.document.fileName, 568_912),
     outcome: {
       result,
       model: 'preview',
@@ -160,6 +164,7 @@ function success(result: AnalysisResult, truncated = false): AnalysisState {
       analyzedPages: truncated ? 0 : result.document.pages,
     },
     durationMs: 4021,
+    savedAt,
   };
 }
 
@@ -173,6 +178,8 @@ export function getPreviewState(search: string): AnalysisState | undefined {
       return success(WORST, true);
     case 'empty':
       return success(EMPTY);
+    case 'saved':
+      return success(DEMO, false, '2026-11-28T09:15:00.000Z');
     case 'processing':
       return { status: 'processing', file, stage: 'analyzing', startedAt: performance.now() };
     case 'retrying':

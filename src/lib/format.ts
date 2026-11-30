@@ -66,6 +66,34 @@ export function formatIsoDate(isoDate: string): string {
   }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
+const relativeTime = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' });
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/**
+ * break-ui: czas względny tylko dla świeżych wpisów („5 minut temu”, „wczoraj”),
+ * po tygodniu data bezwzględna — „340 dni temu” nic nie mówi.
+ */
+export function formatRelativeDate(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  const diff = date.getTime() - now.getTime();
+  const abs = Math.abs(diff);
+  if (abs < MINUTE) return 'przed chwilą';
+  if (abs < HOUR) return relativeTime.format(Math.round(diff / MINUTE), 'minute');
+  if (abs < DAY) return relativeTime.format(Math.round(diff / HOUR), 'hour');
+  if (abs < 7 * DAY) return relativeTime.format(Math.round(diff / DAY), 'day');
+  return new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' }).format(
+    date,
+  );
+}
+
+export function formatDateTime(iso: string): string {
+  return new Intl.DateTimeFormat(LOCALE, { dateStyle: 'long', timeStyle: 'short' }).format(
+    new Date(iso),
+  );
+}
+
 const languageNames = new Intl.DisplayNames([LOCALE], { type: 'language' });
 
 export function formatLanguage(code: string): string {

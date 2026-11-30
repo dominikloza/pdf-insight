@@ -6,18 +6,38 @@ import { AppError, toAppError } from './errors';
 import { pickSingleFile } from './fileValidation';
 import { extractPdfText } from './pdfText';
 
-/** F-06: jawna maszyna stanów — każdy stan UI ma dokładnie jedną reprezentację. */
+/**
+ * F-06: jawna maszyna stanów — każdy stan UI ma dokładnie jedną reprezentację.
+ * `success.savedAt` ≠ null oznacza wynik otwarty z historii (F-09) — bez obiektu File i bez wywołania API.
+ */
 export type AnalysisState =
   | { status: 'idle'; fileError: AppError | null }
   | { status: 'processing'; file: File; stage: AnalysisStage; startedAt: number }
-  | { status: 'success'; file: File; outcome: AnalysisOutcome; durationMs: number }
+  | { status: 'success'; outcome: AnalysisOutcome; durationMs: number; savedAt: string | null }
   | { status: 'error'; file: File; error: AppError };
+
+export interface CompletedAnalysis {
+  file: File;
+  outcome: AnalysisOutcome;
+  durationMs: number;
+}
+
+interface UseAnalysisOptions {
+  initialState?: AnalysisState;
+  /** Wywoływane po każdej udanej analizie (np. zapis do historii). */
+  onSuccess?: (completed: CompletedAnalysis) => void;
+}
 
 const INITIAL_STATE: AnalysisState = { status: 'idle', fileError: null };
 
-export function useAnalysis(initialState: AnalysisState = INITIAL_STATE) {
+export function useAnalysis({ initialState = INITIAL_STATE, onSuccess }: UseAnalysisOptions = {}) {
   const [state, setState] = useState<AnalysisState>(initialState);
   const controllerRef = useRef<AbortController | null>(null);
+  // Ref zamiast zależności: `run` pozostaje stabilny, a zawsze woła najnowszy callback.
+  const onSuccessRef = useRef(onSuccess);
+  useEffect(() => {
+    onSuccessRef.current = onSuccess;
+  }, [onSuccess]);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
 
@@ -40,7 +60,9 @@ export function useAnalysis(initialState: AnalysisState = INITIAL_STATE) {
         },
       });
       if (controller.signal.aborted) return;
-      setState({ status: 'success', file, outcome, durationMs: performance.now() - startedAt });
+      const durationMs = performance.now() - startedAt;
+      setState({ status: 'success', outcome, durationMs, savedAt: null });
+      onSuccessRef.current?.({ file, outcome, durationMs });
     } catch (error) {
       if (controller.signal.aborted) return;
       setState({ status: 'error', file, error: toAppError(error) });
@@ -61,13 +83,19 @@ export function useAnalysis(initialState: AnalysisState = INITIAL_STATE) {
   );
 
   const retry = useCallback(() => {
-    if (state.status === 'error' || state.status === 'success') void run(state.file);
+    if (state.status === 'error') void run(state.file);
   }, [run, state]);
+
+  /** F-09: pokazuje zapisany wynik bez ponownej analizy. */
+  const showSaved = useCallback((outcome: AnalysisOutcome, durationMs: number, savedAt: string) => {
+    controllerRef.current?.abort();
+    setState({ status: 'success', outcome, durationMs, savedAt });
+  }, []);
 
   const reset = useCallback(() => {
     controllerRef.current?.abort();
     setState(INITIAL_STATE);
   }, []);
 
-  return { state, selectFiles, retry, reset };
+  return { state, selectFiles, retry, reset, showSaved };
 }

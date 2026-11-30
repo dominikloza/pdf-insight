@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppFooter } from './components/AppFooter';
 import { AppHeader } from './components/AppHeader';
 import { ErrorState } from './components/ErrorState';
 import { FileDropzone } from './components/FileDropzone';
+import { HistoryList } from './components/HistoryList';
 import { PrivacyNotice } from './components/PrivacyNotice';
 import { ProcessingState } from './components/ProcessingState';
 import { ResultView } from './components/ResultView';
 import { AppError } from './lib/errors';
-import { useAnalysis, type AnalysisState } from './lib/useAnalysis';
+import type { HistoryEntry } from './lib/history';
+import { useAnalysis, type AnalysisState, type CompletedAnalysis } from './lib/useAnalysis';
+import { useHistory } from './lib/useHistory';
 
 const SAMPLE_FILE_NAME = 'przyklad-umowa.pdf';
 
@@ -19,7 +22,9 @@ function liveMessage(state: AnalysisState): string {
     case 'processing':
       return state.stage === 'reading' ? 'Odczytuję tekst z pliku PDF.' : 'Trwa analiza AI.';
     case 'success':
-      return 'Analiza zakończona. Wyniki są gotowe.';
+      return state.savedAt
+        ? 'Otwarto zapisany wynik z historii.'
+        : 'Analiza zakończona. Wyniki są gotowe.';
     case 'error':
       return `Błąd: ${state.error.message}`;
   }
@@ -30,7 +35,35 @@ function liveMessage(state: AnalysisState): string {
  * (CLAUDE.md §3, pułapka 2).
  */
 export function App({ initialState }: { initialState?: AnalysisState }) {
-  const { state, selectFiles, retry, reset } = useAnalysis(initialState);
+  const history = useHistory();
+  const { add: addToHistory } = history;
+  const onSuccess = useCallback(
+    ({ file, outcome, durationMs }: CompletedAnalysis) => {
+      addToHistory({
+        fileSize: file.size,
+        model: outcome.model,
+        durationMs,
+        truncated: outcome.truncated,
+        analyzedPages: outcome.analyzedPages,
+        result: outcome.result,
+      });
+    },
+    [addToHistory],
+  );
+  const { state, selectFiles, retry, reset, showSaved } = useAnalysis({ initialState, onSuccess });
+
+  const openFromHistory = (entry: HistoryEntry) => {
+    showSaved(
+      {
+        result: entry.result,
+        model: entry.model,
+        truncated: entry.truncated,
+        analyzedPages: entry.analyzedPages,
+      },
+      entry.durationMs,
+      entry.savedAt,
+    );
+  };
   const [sampleLoading, setSampleLoading] = useState(false);
   const [sampleError, setSampleError] = useState<AppError | null>(null);
 
@@ -84,6 +117,12 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
               onUseSample={() => void loadSample()}
               sampleLoading={sampleLoading}
             />
+            <HistoryList
+              entries={history.entries}
+              onOpen={openFromHistory}
+              onRemove={history.remove}
+              onClear={history.clear}
+            />
             <PrivacyNotice />
           </>
         )}
@@ -102,7 +141,12 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
         )}
 
         {state.status === 'success' && (
-          <ResultView outcome={state.outcome} durationMs={state.durationMs} onReset={reset} />
+          <ResultView
+            outcome={state.outcome}
+            durationMs={state.durationMs}
+            savedAt={state.savedAt}
+            onReset={reset}
+          />
         )}
 
         <p className="sr-only" aria-live="polite">
