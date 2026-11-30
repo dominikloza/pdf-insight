@@ -71,23 +71,24 @@ Każda analiza musi zwracać JSON o dokładnie tej strukturze. **Pola można dod
   ],
   "entities": {
     "organizations": ["Przykład sp. z o.o."],
-    "people": [],
-    "amounts": [
-      { "value": 12500.00, "currency": "PLN", "context": "wynagrodzenie" }
-    ],
-    "dates": [
-      { "date": "2026-10-01", "context": "termin płatności" }
-    ]
+    "people": []
   },
+  "amounts": [
+    { "value": 12500.00, "currency": "PLN", "context": "wynagrodzenie" }
+  ],
+  "dates": [
+    { "date": "2026-10-01", "context": "termin płatności" }
+  ],
   "keywords": ["serwis", "SLA"]
 }
 ```
 
 ### Zasady walidacji i ekstrakcji:
+- **Struktura zgodna z briefem (sekcja 04):** `amounts` i `dates` są na najwyższym poziomie (obok `keywords`), a `entities` zawiera tylko `organizations` i `people`.
 - `document.language`: kod **ISO 639-1** (np. `"pl"`, `"en"`).
 - `document.type`: enum — wyłącznie `"faktura" | "umowa" | "oferta" | "raport" | "inne"`.
-- `document.date` oraz `entities.dates[].date`: format **ISO 8601** (`YYYY-MM-DD`) lub `null`.
-- `entities.amounts[].currency`: kod waluty **ISO 4217** (np. `"PLN"`, `"EUR"`, `"USD"`).
+- `document.date` oraz `dates[].date`: format **ISO 8601** (`YYYY-MM-DD`) lub `null`.
+- `amounts[].currency`: kod waluty **ISO 4217** (np. `"PLN"`, `"EUR"`, `"USD"`).
 - `summary`: **3–5 zdań**.
 - `keyPoints`: **3–7 pozycji**.
 - **Brak informacji w dokumencie:** zawsze `null` (dla pól pojedynczych) lub `[]` (dla tablic). Modelowi nie wolno zgadywać.
