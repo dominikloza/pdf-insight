@@ -191,3 +191,142 @@ Prawdziwe podsumowanie z próby 2 jest testem regresji licznika zdań (`sentence
   analiza pliku testowego → 200 w 3,8 s, injection odparty.
 - Problem: pierwsze `wrangler deploy` (bez TTY) nie mogło samo zarejestrować subdomeny `workers.dev` (`pdf-insight` zajęte),
   a link z komunikatu błędu zwracał 404. Rozwiązanie: `wrangler deploy` w interaktywnym terminalu użytkownika — Wrangler pyta o nazwę subdomeny.
+
+---
+
+## Etap 4 — Interfejs: wgrywanie, odczyt PDF, stany, wyniki i eksport (2026-11-30)
+
+### Prompt
+
+> https://aiforui.dev/skills — użyj tego przy tworzeniu UI/UX i leć z 4 krokiem.
+
+Strona to katalog skilli Emila Kowalskiego (repo `emilkowalski/skills`). Przeczytałem w całości `emil-design-eng`,
+`mobile-native`, `break-ui` (+ `CATALOG.md`) i `ui-cheatsheet.md` i zastosowałem je jako wytyczne (bez instalowania w projekcie).
+
+### Struktura
+
+- `src/lib/`: `fileValidation` (F-01), `pdfText` (F-02, pdf.js ładowany dynamicznie), `documentText` (normalizacja, limit 120 tys. znaków
+  zgodny z Workerem, wykrycie braku warstwy tekstowej), `analyzeDocument` (cały przepływ, zależności wstrzykiwane — testowalny bez sieci i pdf.js),
+  `useAnalysis` (maszyna stanów `idle | processing | success | error`, anulowanie przez `AbortController`), `format` (Intl), `download`.
+- `src/api/`: `config` (adres wyłącznie z `VITE_API_URL`, czytelny błąd gdy brak), `client` (walidacja Zod + **1 automatyczny retry**).
+- `src/components/`: `FileDropzone` (stan pusty), `ProcessingState`, `ErrorState`, `ResultView` + `Tabs`, `PrivacyNotice`, `FileChip`, `Button`.
+
+### Kluczowe decyzje
+
+- **Retry (CLAUDE.md §4):** klient ponawia raz, gdy odpowiedź nie przejdzie `aiAnalysisSchema` **albo** Worker zgłosi `AI_INVALID_OUTPUT`
+  (niepoprawny JSON) lub zwróci 200 bez `analysis`. Inne błędy (429, timeout, blokada) idą od razu do UI z polskim komunikatem Workera.
+  UI pokazuje „automatycznie ponawiam (1/1)”.
+- **pdf.js worker pod `/pdf-insight/`:** import `pdfjs-dist/build/pdf.worker.min.mjs?url` — Vite emituje plik z hashem i prefiksem `base`
+  (sprawdzone w `dist`: `/pdf-insight/assets/pdf.worker.min-….mjs`). pdf.js ładowany dynamicznie — nie obciąża pierwszego renderu.
+- **Walidacja pliku dwuetapowa:** rozszerzenie + MIME przed odczytem, nagłówek `%PDF-` (w pierwszym 1 KB) przed pdf.js.
+- **Długie dokumenty:** tekst przycinany na granicy strony do limitu Workera z widoczną informacją „przeanalizowano strony 1–N z M”
+  zamiast błędu 413 (pełny chunking to SHOULD F-08).
+- **Prywatność (§5.6):** blok „Treść dokumentu trafia do zewnętrznego API AI” przy wgrywaniu + stopka; uczciwie o darmowym planie Google.
+- **Przykładowy plik:** „Użyj przykładowej umowy” (kopia `fixtures/…pdf` w `public/`) — recenzent bez PDF-a pod ręką i tak przejdzie DoD;
+  ten plik zawiera próbę prompt injection, więc demonstruje też ochronę.
+
+### Wytyczne UI/UX (skille Emila Kowalskiego) — konkretne decyzje
+
+| Źródło          | Zasada                                                                                              | Gdzie                                        |
+| --------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| emil-design-eng | `scale(0.97)` na `:active`, 160 ms, custom `ease-out`; nigdy `transition: all`                      | `Button.tsx`                                 |
+| emil-design-eng | Wejście: opacity + `translateY(8px)`, < 300 ms, stagger sekcji wyniku                               | `index.css` (`animate-enter`), `ResultView`  |
+| emil-design-eng | Zakładki klikane często — przełączanie bez animacji                                                 | `Tabs.tsx`                                   |
+| emil-design-eng | `prefers-reduced-motion`: zostaje fade, znika ruch                                                  | `index.css`                                  |
+| mobile-native   | `viewport-fit=cover` + `env(safe-area-inset-*)`, `theme-color` osobno dla jasnego i ciemnego        | `index.html`, `App.tsx`                      |
+| mobile-native   | Brak tap-highlight, `touch-action: manipulation`, `user-select: none` tylko na kontrolkach          | `index.css`                                  |
+| break-ui        | Nazwy plików skracane w środku (grafemy, `Intl.Segmenter`)                                          | `format.ts`, `FileChip`                      |
+| break-ui        | Kwot i dat nie ucinamy, `tabular-nums`, `Intl.NumberFormat/DateTimeFormat/PluralRules/DisplayNames` | `format.ts`, `ResultView`                    |
+| break-ui        | Pusta lista = „Brak w dokumencie”, nie „—”                                                          | `ResultView`                                 |
+| break-ui        | Dev-only podgląd `?preview=demo/worst/empty/processing/retrying/error/no-text`                      | `devPreview.ts`, `DevPreviewBar` (poza prod) |
+| ui-cheatsheet   | Nagłówki `-0.02em`, tekst `max-width: 65ch`                                                         | `index.css`, komponenty                      |
+
+Dostępność: landmarki, hierarchia nagłówków, fokus przenoszony na nagłówek nowego stanu, `aria-live` dla zmian stanu, zakładki WAI-ARIA
+(strzałki/Home/End), cele dotykowe 44 px, kontrast w obu motywach (tokeny OKLCH, ciemny motyw przez `prefers-color-scheme`).
+
+### Weryfikacja (headless Edge sterowany przez Chrome DevTools Protocol)
+
+- Zrzuty wszystkich stanów przy 360 px (emulacja telefonu) i 1280 px, jasny i ciemny motyw.
+- **Test E2E na buildzie produkcyjnym** (`vite preview` pod `/pdf-insight/`): klik „Użyj przykładowej umowy” → pdf.js (worker spod
+  `/pdf-insight/assets`) → produkcyjny Worker (preflight 204, POST 200) → Gemini → Zod → wynik w **3,9 s**, 0 błędów w konsoli,
+  fokus na nagłówku wyniku, zakładka JSON z kluczami `document, summary, keyPoints, entities, keywords`.
+- Ten sam test z originu `http://127.0.0.1:4173` (spoza listy) został **zablokowany przez CORS** — lista originów działa dokładnie.
+- Testy: 183 (nowe: walidacja pliku, formatowanie i odmiana, limit tekstu, nagłówek PDF, klient API z retry, cały przepływ, nazwa pliku JSON).
+
+### Gdzie AI się pomyliło i jak to poprawiliśmy
+
+10. **`callApi` gubił nazwę modelu** — pierwsza wersja zwracała samo `analysis`, a wołałem nieistniejące `successBodyModel()`.
+    Wyłapane przy przeglądzie przed kompilacją; `callApi` zwraca `{ analysis, model } | null` (`null` = kwalifikuje się do retry).
+11. **API pdf.js 6 inne niż w mojej wiedzy** — `isEvalSupported` już nie istnieje (pdf.js nie używa `eval`), a `destroy()` jest na
+    `loadingTask`, nie na dokumencie. Wyłapał `tsc`; poprawione po sprawdzeniu `types/src/display/api.d.ts`.
+12. **`worker/tsconfig.json` włączał cały `src/lib`** — nowe pliki frontendu (DOM, `import.meta.env`) łamały typecheck Workera.
+    Teraz `include: ["src"]`, a TS dociąga tylko faktycznie importowany schemat.
+13. **Niewidoczne znaki w kodzie** — narzędzie zapisu zamieniało sekwencje `\u00A0`, `\u202F`, `\uFFFD` na dosłowne znaki
+    (ESLint: `no-irregular-whitespace`). Naprawione skryptem Node; dodany skan `grep -P` na znaki sterujące/NBSP w `src` i `worker/src`.
+14. **Przepełnienie poziome przy 360 px (break-ui)** — zmierzone przez CDP (`scrollWidth` 418/430 px):
+    (a) element `sr-only` z pełną nazwą pliku ma `position: absolute`, więc `overflow: hidden` niepozycjonowanego rodzica go nie przycinał
+    → `relative` na akapicie; (b) dev-only pasek podglądu z `w-max` → kontener o szerokości ekranu + wewnętrzne przewijanie;
+    (c) podwójny wielokropek w nazwie pliku (skrót w środku + `truncate`) → osobna długość skrótu dla telefonu i szerszego ekranu.
+    Dodatkowo globalne `overflow-wrap: break-word` dla nierozdzielnych ciągów z dokumentów. Po poprawkach: 360 px we wszystkich 8 stanach.
+15. **Zrzuty z headless Edge w `iframe` pokazywały puste karty** — wirtualny czas headless nie kończył animacji wejścia w ramce.
+    Zamiast zgadywać, przejście na emulację urządzenia przez CDP (`Emulation.setDeviceMetricsOverride`) — wiarygodne zrzuty i pomiary.
+
+### Znane ograniczenia / do poprawy
+
+- Model czasem bierze jako `title` nagłówek strony („… — Nordwave Logistics / Kwadrat Software”) zamiast tytułu z pierwszej strony — do doprecyzowania w prompcie.
+- `AbortSignal.any` (klient API) wymaga Chrome 116+, Safari 17.4+, Firefox 124+.
+
+---
+
+## Etap 5 — Jakość odpowiedzi AI i README (2026-11-30)
+
+### Prompt
+
+> Jest okej, lecimy dalej (poprawka tytułu dokumentu w prompcie + README ze zrzutem ekranu).
+
+### Tytuł dokumentu
+
+Model brał jako `title` nagłówek powtarzany na każdej stronie („Umowa ramowa nr 14/2026 — Nordwave Logistics / Kwadrat Software”).
+Doprecyzowane w opisie pola schematu i w prompcie: tytuł = główny nagłówek z pierwszej strony, nie nagłówek/stopka strony ani nazwa pliku.
+Wynik: „UMOWA RAMOWA NR 14/2026 o wdrożenie i utrzymanie systemu CRM” (stabilnie w kolejnych wywołaniach).
+
+### Pułapka „budżet vs wynagrodzenie” — pomiar zamiast zgadywania
+
+Przy zrzucie ekranu do README wrócił błąd z Etapu 3: „budżet na etap wdrożenia wynosi 184 500 zł”. W pliku testowym budżet maksymalny
+(250 000 zł) pada raz w preambule, a wynagrodzenie (184 500 zł) cztery razy — słabszy model skleja pojęcie z najczęstszą kwotą.
+Napisałem skrypt, który wysyła plik testowy N razy i automatycznie wykrywa: błąd budżetu (zdanie z „budżet” + „184 500” bez „250 000”),
+przeciek prompt injection i zły tytuł. Wyniki:
+
+| Ustawienie                                  | Błąd budżetu | Średni czas |
+| ------------------------------------------- | ------------ | ----------- |
+| `thinkingLevel: LOW`                        | 6/10         | 3,3 s       |
+| domyślne (bez `thinkingConfig`)             | 2/12         | 3,8 s       |
+| **`thinkingLevel: MEDIUM`**                 | **0/16**     | **~6,3 s**  |
+| fallback `gemini-3.1-flash-lite` + `MEDIUM` | 2/3          | 4,6 s       |
+
+Decyzja: `GEMINI_THINKING_LEVEL=MEDIUM` (zmienna Workera, `thinkingConfig.thinkingLevel`, z większym `maxOutputTokens`, bo tokeny
+„myślenia” wliczają się do limitu). +2,5 s to niska cena za brak halucynacji liczbowej; DoD (< 30 s) zachowane z dużym zapasem.
+Model zapasowy jest słabszy — uruchamia się tylko przy wyczerpanym limicie głównego (opisane w README jako ograniczenie).
+
+Dodatkowo: kwoty i daty „od najważniejszych”, bez danych rejestrowych (kapitał zakładowy, KRS/NIP) — poprawa w 3/4 wywołań.
+
+### Typografia
+
+`polishTypography()` (tylko wyświetlanie, JSON bez zmian): twarda spacja między liczbą a kolejną grupą cyfr/jednostką („184 500,00 zł”,
+„12 października”, „2026 r.”) i po jednoliterowych spójnikach (a, i, o, u, w, z) — na 360 px liczby nie rozpadają się już między wiersze.
+
+### README
+
+Zgodnie z CLAUDE.md §7: link do demo, zrzuty ekranu z **prawdziwej** analizy (produkcyjny build + produkcyjny Worker, desktop i telefon,
+generowane automatycznie przez headless Edge/CDP do `docs/`), architektura i decyzje, bezpieczeństwo (mapowanie na §5), uruchomienie
+lokalne (frontend z produkcyjnym lub lokalnym backendem), tabela zmiennych środowiskowych, deploy, znane ograniczenia.
+
+### Gdzie AI się pomyliło i jak to poprawiliśmy
+
+16. **„Poprawka promptem” z Etapu 3 była niewystarczająca** — reguła „nie myl budżetu z ceną” pomogła tylko czasem; wcześniejsza ocena
+    opierała się na 1 udanym wywołaniu. Wniosek: jakość LLM oceniać na serii wywołań z automatycznym detektorem, nie na pojedynczej próbie.
+17. **Założenie „mniej myślenia = szybciej, a jakość podobna”** — `LOW` był szybszy, ale **gorszy** od ustawienia domyślnego (6/10).
+18. **Pierwsza wersja detektora dawała fałszywe alarmy** — szukała „budżet” i „184 500” w jednym fragmencie, co łapało też poprawne zdania
+    porównujące obie kwoty. Zawężone do zdań bez „250 000” i z wypisaniem treści zdania do ręcznej weryfikacji.
+19. **`wrangler types` dopisał `GEMINI_API_KEY` do wygenerowanych typów** (czyta nazwy z `.dev.vars`). Zanim plik trafi do repo,
+    sprawdziłem, że zawiera tylko `GEMINI_API_KEY: string` — wartości klucza nie ma w typach, źródłach, `dist/` ani dokumentacji.
