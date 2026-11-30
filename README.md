@@ -9,7 +9,7 @@ Wgraj PDF i w kilka sekund otrzymaj podsumowanie, kluczowe punkty, kwoty, daty i
   <img src="docs/screenshot-mobile.png" alt="Ten sam wynik na telefonie (390 px)" width="180">
 </p>
 
-Zrzuty pochodzą z prawdziwej analizy pliku [`fixtures/Test_PDF_Insight_umowa_14-2026.pdf`](fixtures/Test_PDF_Insight_umowa_14-2026.pdf) (produkcyjny build + produkcyjny backend).
+Zrzuty pochodzą z prawdziwej analizy pliku [`fixtures/Test_PDF_Insight_umowa_14-2026.pdf`](fixtures/Test_PDF_Insight_umowa_14-2026.pdf) — wykonane automatycznie (headless Edge + Chrome DevTools Protocol) na produkcyjnym demo z produkcyjnym backendem.
 
 ---
 
@@ -33,7 +33,7 @@ Długi dokument (F-08): tekst > 100 tys. znaków → do 4 części (po 2 równol
 z { part: { index, total } } → encje łączone w kodzie → POST /api/merge (podsumowania części) → jeden wynik
 ```
 
-Przepływ z CLAUDE.md (§1) jest spełniony w całości: wgranie (drag & drop lub wybór pliku) → odczyt tekstu → analiza AI → widok i eksport. Na pliku testowym (12 stron) cała ścieżka trwa ok. **6–7 s**.
+Przepływ z CLAUDE.md (§1) jest spełniony w całości: wgranie (drag & drop lub wybór pliku) → odczyt tekstu → analiza AI → widok i eksport. Na pliku testowym (12 stron) cała ścieżka trwa ok. **7–8 s** (pomiary na produkcji; limit z Definition of Done to 30 s).
 
 ## Architektura i decyzje techniczne
 
