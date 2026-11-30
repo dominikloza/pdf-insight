@@ -14,6 +14,8 @@ export const PREVIEW_STATES = [
   'empty',
   'saved',
   'long',
+  'scan',
+  'ocr',
   'processing',
   'retrying',
   'parts',
@@ -160,10 +162,12 @@ function success(
     truncated = false,
     savedAt = null,
     parts = 1,
+    ocr = false,
   }: {
     truncated?: boolean;
     savedAt?: string | null;
     parts?: number;
+    ocr?: boolean;
   } = {},
 ): AnalysisState {
   return {
@@ -172,8 +176,9 @@ function success(
       result,
       model: 'preview',
       truncated,
-      analyzedPages: truncated ? 0 : result.document.pages,
+      analyzedPages: truncated ? (ocr ? 5 : 0) : result.document.pages,
       parts,
+      ocr,
     },
     durationMs: 4021,
     savedAt,
@@ -184,8 +189,9 @@ function processing(
   file: File,
   stage: AnalysisStage,
   progress: AnalysisProgress | null = null,
+  ocr = false,
 ): AnalysisState {
-  return { status: 'processing', file, stage, progress, startedAt: performance.now() };
+  return { status: 'processing', file, stage, progress, ocr, startedAt: performance.now() };
 }
 
 export function getPreviewState(search: string): AnalysisState | undefined {
@@ -202,6 +208,13 @@ export function getPreviewState(search: string): AnalysisState | undefined {
       return success(DEMO, { savedAt: '2026-11-28T09:15:00.000Z' });
     case 'long':
       return success(DEMO, { parts: 3 });
+    case 'scan':
+      return success(
+        { ...DEMO, document: { ...DEMO.document, pages: 8 } },
+        { ocr: true, truncated: true },
+      );
+    case 'ocr':
+      return processing(file, 'analyzing', null, true);
     case 'processing':
       return processing(file, 'analyzing');
     case 'retrying':

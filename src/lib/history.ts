@@ -23,6 +23,8 @@ const historyEntrySchema = z.object({
   analyzedPages: z.number().int().nonnegative(),
   // F-08 (dodane później): opcjonalne, żeby wpisy zapisane przed tą zmianą nadal przechodziły walidację.
   parts: z.number().int().positive().optional(),
+  // F-10 (dodane później): opcjonalne z tego samego powodu.
+  ocr: z.boolean().optional(),
   result: analysisResultSchema,
 });
 

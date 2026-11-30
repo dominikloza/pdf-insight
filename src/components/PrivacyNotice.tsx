@@ -13,10 +13,11 @@ export function PrivacyNotice() {
           Treść dokumentu trafia do zewnętrznego API AI
         </h2>
         <p className="max-w-[65ch]">
-          Plik PDF jest odczytywany w Twojej przeglądarce, ale wyciągnięty z niego tekst jest
-          wysyłany przez nasz serwer pośredniczący do Google Gemini. Na darmowym planie Google może
-          wykorzystywać przesłane treści do ulepszania swoich usług — nie wgrywaj dokumentów
-          poufnych ani zawierających dane osobowe.
+          Plik PDF jest odczytywany w Twojej przeglądarce, ale wyciągnięty z niego tekst — a w
+          przypadku skanu bez warstwy tekstowej obrazy pierwszych stron — jest wysyłany przez nasz
+          serwer pośredniczący do Google Gemini. Na darmowym planie Google może wykorzystywać
+          przesłane treści do ulepszania swoich usług — nie wgrywaj dokumentów poufnych ani
+          zawierających dane osobowe.
         </p>
         <p className="max-w-[65ch]">
           Wyniki ostatnich analiz zapisujemy wyłącznie lokalnie, w tej przeglądarce — możesz je

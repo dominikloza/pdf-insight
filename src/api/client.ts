@@ -6,11 +6,14 @@ import {
   type DocumentPart,
   type MergeRequest,
   type MergeResult,
+  type ScanRequest,
 } from '../lib/analysisSchema';
 import { AppError, type AppErrorCode } from '../lib/errors';
 
 /** Worker kończy wywołanie AI po 25 s; dajemy zapas na transfer i ewentualny fallback modelu. */
 const CLIENT_TIMEOUT_MS = 45_000;
+/** F-10: Worker daje modelowi 45 s na odczyt obrazów stron. */
+const CLIENT_SCAN_TIMEOUT_MS = 60_000;
 /** CLAUDE.md §4: po nieudanej walidacji Zod dokładnie 1 automatyczna ponowna próba. */
 const MAX_ATTEMPTS = 2;
 
@@ -46,6 +49,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Wywoływane przed automatyczną ponowną próbą — UI pokazuje wtedy „Ponawiam…”. */
   onRetry?: () => void;
+  /** Nadpisanie limitu czasu jednego żądania (domyślnie CLIENT_TIMEOUT_MS). */
+  timeoutMs?: number;
 }
 
 interface RawAnalysis {
@@ -60,7 +65,7 @@ async function callApi(
   options: RequestOptions,
 ): Promise<RawAnalysis | null> {
   const fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
-  const timeout = AbortSignal.timeout(CLIENT_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? CLIENT_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
   let response: Response;
@@ -159,4 +164,18 @@ export function requestMerge(
   options: RequestOptions,
 ): Promise<ValidatedResponse<MergeResult>> {
   return postValidated('/api/merge', request, mergeResultSchema, options);
+}
+
+/**
+ * F-10: skan bez warstwy tekstowej — obrazy stron do odczytu przez model. Odpowiedź ma ten sam schemat
+ * co analiza tekstu, więc przechodzi tę samą walidację Zod i automatyczny retry.
+ */
+export function requestScan(
+  request: ScanRequest,
+  options: RequestOptions,
+): Promise<AnalysisResponse> {
+  return postValidated('/api/analyze-scan', request, aiAnalysisSchema, {
+    timeoutMs: CLIENT_SCAN_TIMEOUT_MS,
+    ...options,
+  });
 }

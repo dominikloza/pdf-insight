@@ -11,12 +11,16 @@ interface ProcessingStateProps {
   stage: AnalysisStage;
   /** F-08: postęp fragmentów długiego dokumentu; null = analiza w jednym kroku. */
   progress: AnalysisProgress | null;
+  /** F-10: dokument okazał się skanem — analiza obrazów stron. */
+  ocr: boolean;
   startedAt: number;
   onCancel: () => void;
 }
 
+type StepKey = 'reading' | 'rendering' | 'analyzing' | 'merging';
+
 interface Step {
-  key: 'reading' | 'analyzing' | 'merging';
+  key: StepKey;
   label: string;
 }
 
@@ -33,10 +37,34 @@ function useElapsed(startedAt: number): number {
   return Math.max(0, now - startedAt);
 }
 
-function stepIndex(stage: AnalysisStage): number {
-  if (stage === 'reading') return 0;
-  if (stage === 'merging') return 2;
-  return 1;
+/** Etap przebiegu → wiersz listy (ponowna próba to nadal etap analizy). */
+const STAGE_STEP: Record<AnalysisStage, StepKey> = {
+  reading: 'reading',
+  rendering: 'rendering',
+  analyzing: 'analyzing',
+  retrying: 'analyzing',
+  merging: 'merging',
+};
+
+function buildSteps(progress: AnalysisProgress | null, ocr: boolean): Step[] {
+  if (ocr) {
+    return [
+      { key: 'reading', label: 'Odczyt tekstu z PDF — brak warstwy tekstowej (skan)' },
+      { key: 'rendering', label: 'Przygotowanie obrazów stron' },
+      { key: 'analyzing', label: 'Odczyt skanu (OCR) i analiza AI' },
+    ];
+  }
+  if (progress !== null && progress.total > 1) {
+    return [
+      { key: 'reading', label: 'Odczyt tekstu z PDF' },
+      { key: 'analyzing', label: `Analiza AI w ${String(progress.total)} częściach` },
+      { key: 'merging', label: 'Łączenie wyników w jeden raport' },
+    ];
+  }
+  return [
+    { key: 'reading', label: 'Odczyt tekstu z PDF' },
+    { key: 'analyzing', label: 'Analiza AI: podsumowanie i dane' },
+  ];
 }
 
 /** F-06: stan ładowania z etapami — użytkownik widzi, co się dzieje, a nie tylko spinner. */
@@ -44,24 +72,15 @@ export function ProcessingState({
   file,
   stage,
   progress,
+  ocr,
   startedAt,
   onCancel,
 }: ProcessingStateProps) {
   const elapsed = useElapsed(startedAt);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const activeIndex = stepIndex(stage);
   const inParts = progress !== null && progress.total > 1;
-
-  const steps: Step[] = [
-    { key: 'reading', label: 'Odczyt tekstu z PDF' },
-    {
-      key: 'analyzing',
-      label: inParts
-        ? `Analiza AI w ${String(progress.total)} częściach`
-        : 'Analiza AI: podsumowanie i dane',
-    },
-    ...(inParts ? [{ key: 'merging', label: 'Łączenie wyników w jeden raport' } as const] : []),
-  ];
+  const steps = buildSteps(progress, ocr);
+  const activeIndex = steps.findIndex((step) => step.key === STAGE_STEP[stage]);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -154,9 +173,11 @@ export function ProcessingState({
       </ol>
 
       <p className="mt-6 text-sm text-muted">
-        {inParts
-          ? 'Długi dokument jest analizowany w częściach — może to potrwać do minuty.'
-          : 'Zwykle trwa to 5–15 sekund.'}
+        {ocr
+          ? 'Odczyt skanu trwa dłużej niż analiza tekstu — zwykle 10–40 sekund.'
+          : inParts
+            ? 'Długi dokument jest analizowany w częściach — może to potrwać do minuty.'
+            : 'Zwykle trwa to 5–15 sekund.'}
       </p>
 
       <div className="mt-4 border-t border-line pt-4">

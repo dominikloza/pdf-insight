@@ -4,10 +4,16 @@ import type { AppError } from '../lib/errors';
 import { Button } from './Button';
 import { AlertIcon, UploadIcon } from './icons';
 
+/** Przykładowe pliki: umowa z warstwą tekstową i skan faktury bez niej (F-10). */
+export type SampleKind = 'contract' | 'scan';
+
+const SAMPLE_LINK =
+  'rounded font-medium text-accent underline decoration-accent/40 underline-offset-4 transition-colors hover:decoration-accent';
+
 interface FileDropzoneProps {
   error: AppError | null;
   onFiles: (files: ArrayLike<File>) => void;
-  onUseSample: () => void;
+  onUseSample: (kind: SampleKind) => void;
   sampleLoading: boolean;
 }
 
@@ -119,16 +125,34 @@ export function FileDropzone({ error, onFiles, onUseSample, sampleLoading }: Fil
         )}
       </div>
 
-      <p className="text-center text-sm text-muted">
-        Nie masz PDF-a pod ręką?{' '}
-        <button
-          type="button"
-          onClick={onUseSample}
-          disabled={sampleLoading}
-          className="rounded font-medium text-accent underline decoration-accent/40 underline-offset-4 transition-colors hover:decoration-accent disabled:opacity-60"
-        >
-          {sampleLoading ? 'Wczytywanie przykładu…' : 'Użyj przykładowej umowy'}
-        </button>
+      <p className="text-center text-sm text-balance text-muted">
+        {sampleLoading ? (
+          'Wczytywanie przykładu…'
+        ) : (
+          <>
+            Nie masz PDF-a pod ręką? Użyj{' '}
+            <button
+              type="button"
+              onClick={() => {
+                onUseSample('contract');
+              }}
+              className={SAMPLE_LINK}
+            >
+              przykładowej umowy
+            </button>{' '}
+            albo{' '}
+            <button
+              type="button"
+              onClick={() => {
+                onUseSample('scan');
+              }}
+              className={SAMPLE_LINK}
+            >
+              skanu faktury
+            </button>
+            .
+          </>
+        )}
       </p>
     </section>
   );

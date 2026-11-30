@@ -7,15 +7,17 @@ import {
   type DocumentPart,
   type MergeRequest,
   type MergeResult,
+  type ScanRequest,
+  MAX_SCAN_PAGES,
 } from './analysisSchema';
 import { mapWithConcurrency } from './concurrency';
 import { hasMeaningfulText, splitIntoChunks } from './documentText';
 import { AppError } from './errors';
 import { validatePdfFile } from './fileValidation';
 import { mergeLanguage, mergePartialAnalyses } from './mergeAnalyses';
-import type { ExtractedPdf } from './pdfText';
+import type { ExtractedPdf, RenderedScan } from './pdfText';
 
-export type AnalysisStage = 'reading' | 'analyzing' | 'retrying' | 'merging';
+export type AnalysisStage = 'reading' | 'rendering' | 'analyzing' | 'retrying' | 'merging';
 
 export interface AnalysisProgress {
   completed: number;
@@ -30,6 +32,8 @@ export interface AnalysisOutcome {
   analyzedPages: number;
   /** F-08: liczba fragmentów, na które podzielono dokument (1 = analiza w jednym kroku). */
   parts: number;
+  /** F-10: dokument bez warstwy tekstowej — tekst odczytany przez model z obrazów stron. */
+  ocr: boolean;
 }
 
 export interface AnalyzeDependencies {
@@ -42,6 +46,9 @@ export interface AnalyzeDependencies {
     request: MergeRequest,
     options: RequestOptions,
   ) => Promise<ValidatedResponse<MergeResult>>;
+  /** F-10: renderowanie stron skanu do obrazów i ich analiza (OCR przez model). */
+  renderScan: (data: ArrayBuffer, maxPages: number) => Promise<RenderedScan>;
+  requestScan: (request: ScanRequest, options: RequestOptions) => Promise<AnalysisResponse>;
   apiUrl: string;
   signal?: AbortSignal;
   onStage?: (stage: AnalysisStage) => void;
@@ -123,11 +130,7 @@ export async function analyzeDocument(
 
   const split = splitIntoChunks(extracted.pages, deps.chunkChars);
   if (!hasMeaningfulText(split.chunks.join('\n'))) {
-    throw new AppError(
-      'PDF_NO_TEXT',
-      'Ten PDF nie zawiera warstwy tekstowej (to prawdopodobnie skan). Wgraj dokument z tekstem, który da się zaznaczyć.',
-      false,
-    );
+    return analyzeScan(file, extracted.pageCount, deps);
   }
 
   deps.onStage?.('analyzing');
@@ -149,5 +152,43 @@ export async function analyzeDocument(
     truncated: split.truncated,
     analyzedPages: split.analyzedPages,
     parts: split.chunks.length,
+    ocr: false,
+  };
+}
+
+/**
+ * F-10: PDF bez warstwy tekstowej (skan). Pierwsze MAX_SCAN_PAGES stron renderujemy w przeglądarce
+ * do JPEG i wysyłamy do modelu, który odczytuje tekst z obrazów i zwraca JSON wg tego samego schematu.
+ */
+async function analyzeScan(
+  file: File,
+  pageCount: number,
+  deps: AnalyzeDependencies,
+): Promise<AnalysisOutcome> {
+  deps.onStage?.('rendering');
+  // Świeża kopia bajtów — pdf.js przekazuje bufor do swojego workera (może go „odłączyć”).
+  const scan = await deps.renderScan(await file.arrayBuffer(), MAX_SCAN_PAGES);
+  deps.signal?.throwIfAborted();
+  if (scan.images.length === 0) {
+    throw new AppError('PDF_NO_TEXT', 'Dokument nie zawiera stron do odczytania.', false);
+  }
+
+  deps.onStage?.('analyzing');
+  const response = await deps.requestScan(
+    { images: scan.images },
+    {
+      apiUrl: deps.apiUrl,
+      signal: deps.signal,
+      onRetry: () => deps.onStage?.('retrying'),
+    },
+  );
+
+  return {
+    result: buildAnalysisResult(response.analysis, { fileName: file.name, pages: pageCount }),
+    model: response.model,
+    truncated: pageCount > scan.images.length,
+    analyzedPages: scan.images.length,
+    parts: 1,
+    ocr: true,
   };
 }

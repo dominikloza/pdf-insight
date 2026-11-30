@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { requestAnalysis, requestMerge } from '../api/client';
+import { requestAnalysis, requestMerge, requestScan } from '../api/client';
 import { getApiUrl } from '../api/config';
 import {
   analyzeDocument,
@@ -9,7 +9,7 @@ import {
 } from './analyzeDocument';
 import { AppError, toAppError } from './errors';
 import { pickSingleFile } from './fileValidation';
-import { extractPdfText } from './pdfText';
+import { extractPdfText, renderPdfPages } from './pdfText';
 
 /**
  * F-06: jawna maszyna stanów — każdy stan UI ma dokładnie jedną reprezentację.
@@ -23,6 +23,8 @@ export type AnalysisState =
       stage: AnalysisStage;
       /** F-08: postęp fragmentów długiego dokumentu; null = analiza w jednym kroku. */
       progress: AnalysisProgress | null;
+      /** F-10: dokument okazał się skanem — analiza obrazów stron (OCR). */
+      ocr: boolean;
       startedAt: number;
     }
   | { status: 'success'; outcome: AnalysisOutcome; durationMs: number; savedAt: string | null }
@@ -70,9 +72,10 @@ export function useAnalysis({ initialState = INITIAL_STATE, onSuccess }: UseAnal
     const startedAt = performance.now();
     let stage: AnalysisStage = 'reading';
     let progress: AnalysisProgress | null = null;
+    let ocr = false;
     const publish = () => {
       if (!controller.signal.aborted) {
-        setState({ status: 'processing', file, stage, progress, startedAt });
+        setState({ status: 'processing', file, stage, progress, ocr, startedAt });
       }
     };
     publish();
@@ -82,11 +85,14 @@ export function useAnalysis({ initialState = INITIAL_STATE, onSuccess }: UseAnal
         extract: extractPdfText,
         request: requestAnalysis,
         merge: requestMerge,
+        renderScan: renderPdfPages,
+        requestScan,
         apiUrl: getApiUrl(),
         signal: controller.signal,
         chunkChars: devChunkChars(),
         onStage: (next) => {
           stage = next;
+          if (next === 'rendering') ocr = true;
           publish();
         },
         onProgress: (next) => {

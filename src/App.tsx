@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppFooter } from './components/AppFooter';
 import { AppHeader } from './components/AppHeader';
 import { ErrorState } from './components/ErrorState';
-import { FileDropzone } from './components/FileDropzone';
+import { FileDropzone, type SampleKind } from './components/FileDropzone';
 import { HistoryList } from './components/HistoryList';
 import { PrivacyNotice } from './components/PrivacyNotice';
 import { ProcessingState } from './components/ProcessingState';
@@ -12,7 +12,11 @@ import type { HistoryEntry } from './lib/history';
 import { useAnalysis, type AnalysisState, type CompletedAnalysis } from './lib/useAnalysis';
 import { useHistory } from './lib/useHistory';
 
-const SAMPLE_FILE_NAME = 'przyklad-umowa.pdf';
+/** Pliki przykładowe w public/: umowa z warstwą tekstową i skan faktury bez niej (F-10). */
+const SAMPLE_FILES: Record<SampleKind, string> = {
+  contract: 'przyklad-umowa.pdf',
+  scan: 'przyklad-skan-faktura.pdf',
+};
 
 /** Komunikat dla czytników ekranu przy każdej zmianie stanu (aria-live). */
 function liveMessage(state: AnalysisState): string {
@@ -20,7 +24,10 @@ function liveMessage(state: AnalysisState): string {
     case 'idle':
       return state.fileError?.message ?? '';
     case 'processing':
-      return state.stage === 'reading' ? 'Odczytuję tekst z pliku PDF.' : 'Trwa analiza AI.';
+      if (state.stage === 'reading') return 'Odczytuję tekst z pliku PDF.';
+      if (state.stage === 'rendering')
+        return 'Dokument to skan bez tekstu — przygotowuję obrazy stron.';
+      return 'Trwa analiza AI.';
     case 'success':
       return state.savedAt
         ? 'Otwarto zapisany wynik z historii.'
@@ -46,6 +53,7 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
         truncated: outcome.truncated,
         analyzedPages: outcome.analyzedPages,
         parts: outcome.parts,
+        ocr: outcome.ocr,
         result: outcome.result,
       });
     },
@@ -61,6 +69,7 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
         truncated: entry.truncated,
         analyzedPages: entry.analyzedPages,
         parts: entry.parts ?? 1,
+        ocr: entry.ocr ?? false,
       },
       entry.durationMs,
       entry.savedAt,
@@ -82,14 +91,15 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
     };
   }, []);
 
-  const loadSample = async () => {
+  const loadSample = async (kind: SampleKind) => {
+    const fileName = SAMPLE_FILES[kind];
     setSampleLoading(true);
     setSampleError(null);
     try {
-      const response = await fetch(`${import.meta.env.BASE_URL}${SAMPLE_FILE_NAME}`);
+      const response = await fetch(`${import.meta.env.BASE_URL}${fileName}`);
       if (!response.ok) throw new Error(String(response.status));
       const blob = await response.blob();
-      selectFiles([new File([blob], SAMPLE_FILE_NAME, { type: 'application/pdf' })]);
+      selectFiles([new File([blob], fileName, { type: 'application/pdf' })]);
     } catch {
       setSampleError(
         new AppError(
@@ -116,7 +126,7 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
                 setSampleError(null);
                 selectFiles(files);
               }}
-              onUseSample={() => void loadSample()}
+              onUseSample={(kind) => void loadSample(kind)}
               sampleLoading={sampleLoading}
             />
             <HistoryList
@@ -134,6 +144,7 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
             file={state.file}
             stage={state.stage}
             progress={state.progress}
+            ocr={state.ocr}
             startedAt={state.startedAt}
             onCancel={reset}
           />

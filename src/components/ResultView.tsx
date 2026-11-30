@@ -110,7 +110,7 @@ function useCopyFeedback(): [boolean, (text: string) => void] {
 
 /** F-05: czytelna prezentacja wyników, podgląd surowego JSON i pobranie pliku .json. */
 export function ResultView({ outcome, durationMs, savedAt, onReset }: ResultViewProps) {
-  const { result, truncated, analyzedPages, parts } = outcome;
+  const { result, truncated, analyzedPages, parts, ocr } = outcome;
   const { document, entities } = result;
   const [tab, setTab] = useState<TabKey>('results');
   const [copied, copy] = useCopyFeedback();
@@ -166,6 +166,12 @@ export function ResultView({ outcome, durationMs, savedAt, onReset }: ResultView
           Plik: {truncateMiddle(document.fileName, 36)}
         </p>
 
+        {ocr && (
+          <p className="mt-4 rounded-xl bg-accent-soft px-3 py-2 text-sm text-ink">
+            Dokument nie ma warstwy tekstowej (skan) — tekst odczytano z obrazów stron przy pomocy
+            AI (OCR). Sprawdź kluczowe dane w oryginale.
+          </p>
+        )}
         {parts > 1 && (
           <p className="mt-4 rounded-xl bg-accent-soft px-3 py-2 text-sm text-ink">
             Długi dokument — przeanalizowano go w {parts} częściach, a wyniki połączono w jeden
