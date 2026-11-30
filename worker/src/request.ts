@@ -1,9 +1,13 @@
 import { z } from 'zod';
 import {
+  MAX_SCAN_PAGES,
+  SCAN_IMAGE_MAX_CHARS,
   documentPartSchema,
   mergeRequestSchema,
+  scanRequestSchema,
   type DocumentPart,
   type MergeRequest,
+  type ScanRequest,
 } from '../../src/lib/analysisSchema';
 import { ApiError } from './http';
 
@@ -12,6 +16,8 @@ import { ApiError } from './http';
  * plus escapowanie JSON — 1 MB to bezpieczny górny limit dla 120 tys. znaków.
  */
 export const MAX_BODY_BYTES = 1_000_000;
+/** F-10: limit body dla skanu — MAX_SCAN_PAGES obrazów po maks. SCAN_IMAGE_MAX_CHARS znaków base64. */
+export const MAX_SCAN_BODY_BYTES = MAX_SCAN_PAGES * SCAN_IMAGE_MAX_CHARS + 10_000;
 
 const analyzeRequestSchema = z.object({
   text: z.string().trim().min(1),
@@ -27,19 +33,19 @@ export interface AnalyzeRequest {
  * Wymuszanie limitów po stronie backendu (CLAUDE.md §5.3) — frontend da się obejść (np. curl),
  * więc Worker niezależnie sprawdza typ treści i rozmiar body, zanim cokolwiek sparsuje.
  */
-async function readJsonBody(request: Request): Promise<unknown> {
+async function readJsonBody(request: Request, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   const contentType = request.headers.get('Content-Type') ?? '';
   if (!contentType.toLowerCase().startsWith('application/json')) {
     throw new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Żądanie musi mieć typ application/json.');
   }
 
   const declaredLength = Number(request.headers.get('Content-Length') ?? '0');
-  if (declaredLength > MAX_BODY_BYTES) {
+  if (declaredLength > maxBytes) {
     throw new ApiError(413, 'PAYLOAD_TOO_LARGE', 'Przesłane dane są zbyt duże.');
   }
 
   const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
+  if (new TextEncoder().encode(raw).byteLength > maxBytes) {
     throw new ApiError(413, 'PAYLOAD_TOO_LARGE', 'Przesłane dane są zbyt duże.');
   }
 
@@ -67,6 +73,15 @@ export async function readAnalyzeRequest(
     );
   }
 
+  return parsed.data;
+}
+
+/** F-10: obrazy stron skanu (1–5, JPEG/PNG, limit rozmiaru, sygnatura zgodna z typem). */
+export async function readScanRequest(request: Request): Promise<ScanRequest> {
+  const parsed = scanRequestSchema.safeParse(await readJsonBody(request, MAX_SCAN_BODY_BYTES));
+  if (!parsed.success) {
+    throw new ApiError(400, 'INVALID_REQUEST', 'Nieprawidłowe obrazy stron dokumentu.');
+  }
   return parsed.data;
 }
 

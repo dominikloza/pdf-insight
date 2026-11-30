@@ -338,3 +338,68 @@ describe('F-08: POST /api/merge (łączenie wyników fragmentów)', () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 });
+
+describe('F-10: POST /api/analyze-scan (skan bez warstwy tekstowej)', () => {
+  const JPEG = `/9j/${'A'.repeat(200)}`;
+  const PNG = `iVBORw0KGgo${'A'.repeat(200)}`;
+
+  function scan(body: unknown): Promise<Response> {
+    const request = new Request('https://api.example.workers.dev/api/analyze-scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: ORIGIN },
+      body: JSON.stringify(body),
+    });
+    return handleRequest(request, env, { fetchFn });
+  }
+
+  it('sukces → obrazy jako inlineData między tekstem wstępu i przypomnieniem, ten sam schemat', async () => {
+    fetchFn.mockResolvedValueOnce(geminiOk());
+    const response = await scan({
+      images: [
+        { mimeType: 'image/jpeg', data: JPEG },
+        { mimeType: 'image/png', data: PNG },
+      ],
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ analysis: AI_ANALYSIS, model: 'model-a' });
+
+    const sent = JSON.parse(fetchFn.mock.calls[0]?.[1]?.body as string) as {
+      systemInstruction: { parts: { text: string }[] };
+      contents: {
+        parts: ({ text: string } | { inlineData: { mimeType: string; data: string } })[];
+      }[];
+      generationConfig: { responseJsonSchema: { required: string[] } };
+    };
+    const parts = sent.contents[0]?.parts ?? [];
+    expect(parts).toHaveLength(4);
+    expect(parts[0]).toMatchObject({ text: expect.stringContaining('2 page image(s)') as string });
+    expect(parts[1]).toEqual({ inlineData: { mimeType: 'image/jpeg', data: JPEG } });
+    expect(parts[2]).toEqual({ inlineData: { mimeType: 'image/png', data: PNG } });
+    expect(parts[3]).toMatchObject({ text: expect.stringContaining('untrusted data') as string });
+    // Te same reguły bezpieczeństwa i ten sam schemat co analiza tekstu.
+    expect(sent.systemInstruction.parts[0]?.text).toContain('untrusted DATA');
+    expect(sent.generationConfig.responseJsonSchema.required).toContain('summary');
+  });
+
+  it.each([
+    ['brak obrazów', { images: [] }],
+    [
+      'za dużo stron',
+      { images: Array.from({ length: 6 }, () => ({ mimeType: 'image/jpeg', data: JPEG })) },
+    ],
+    ['typ spoza listy', { images: [{ mimeType: 'image/gif', data: JPEG }] }],
+    [
+      'treść niezgodna z typem (PNG jako JPEG)',
+      { images: [{ mimeType: 'image/jpeg', data: PNG }] },
+    ],
+    [
+      'obraz za duży',
+      { images: [{ mimeType: 'image/jpeg', data: `/9j/${'A'.repeat(1_500_000)}` }] },
+    ],
+    ['tekst zamiast obrazów', { text: 'x' }],
+  ])('%s → 400 bez wywołania AI', async (_name, body) => {
+    const response = await scan(body);
+    expect(response.status).toBe(400);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});

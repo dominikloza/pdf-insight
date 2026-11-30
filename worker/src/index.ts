@@ -3,20 +3,25 @@ import type { WorkerEnv } from './env';
 import {
   generateAnalysis,
   generateMerge,
+  generateScanAnalysis,
   parseThinkingLevel,
   type GeminiConfig,
   type GenerateResult,
 } from './gemini';
 import { ApiError, errorResponse, jsonResponse } from './http';
-import { readAnalyzeRequest, readMergeRequest } from './request';
+import { readAnalyzeRequest, readMergeRequest, readScanRequest } from './request';
 
 const ANALYZE_PATH = '/api/analyze';
 /** F-08: łączenie wyników fragmentów długiego dokumentu. */
 const MERGE_PATH = '/api/merge';
-const API_PATHS = new Set([ANALYZE_PATH, MERGE_PATH]);
+/** F-10: skan bez warstwy tekstowej — obrazy stron odczytywane przez model. */
+const SCAN_PATH = '/api/analyze-scan';
+const API_PATHS = new Set([ANALYZE_PATH, MERGE_PATH, SCAN_PATH]);
 const HEALTH_PATH = '/health';
 /** DoD: wynik w < 30 s. Zostawiamy zapas na odczyt PDF i transfer. */
 const AI_TIMEOUT_MS = 25_000;
+/** Odczyt kilku obrazów stron trwa dłużej niż analiza tekstu (F-10 jest poza ścieżką DoD < 30 s). */
+const AI_SCAN_TIMEOUT_MS = 45_000;
 const DEFAULT_MAX_TEXT_CHARS = 120_000;
 
 export interface Dependencies {
@@ -76,6 +81,12 @@ async function handleApi(
   deps: Dependencies,
 ): Promise<GenerateResult> {
   const config = await prepareGemini(request, env, deps);
+  if (path === SCAN_PATH) {
+    return generateScanAnalysis(
+      { ...config, timeoutMs: AI_SCAN_TIMEOUT_MS },
+      await readScanRequest(request),
+    );
+  }
   if (path === MERGE_PATH) {
     return generateMerge(config, await readMergeRequest(request));
   }

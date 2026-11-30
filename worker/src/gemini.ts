@@ -4,9 +4,16 @@ import {
   mergeResultSchema,
   type DocumentPart,
   type MergeRequest,
+  type ScanRequest,
 } from '../../src/lib/analysisSchema';
 import { ApiError } from './http';
-import { MERGE_SYSTEM_PROMPT, SYSTEM_PROMPT, buildMergePrompt, buildUserPrompt } from './prompt';
+import {
+  MERGE_SYSTEM_PROMPT,
+  SYSTEM_PROMPT,
+  buildMergePrompt,
+  buildScanPrompt,
+  buildUserPrompt,
+} from './prompt';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type JsonObject = Record<string, JsonValue>;
@@ -141,7 +148,29 @@ export function generateAnalysis(
 ): Promise<GenerateResult> {
   return callGemini(config, {
     systemPrompt: SYSTEM_PROMPT,
-    userPrompt: buildUserPrompt(input.text, input.part),
+    userParts: [{ text: buildUserPrompt(input.text, input.part) }],
+    responseSchema: GEMINI_RESPONSE_SCHEMA,
+  });
+}
+
+/**
+ * F-10: skan bez warstwy tekstowej — model odczytuje tekst z obrazów stron (OCR) i od razu zwraca JSON
+ * wg tego samego schematu. Base64 przekazujemy dalej bez dekodowania (limit CPU Workera).
+ */
+export function generateScanAnalysis(
+  config: GeminiConfig,
+  request: ScanRequest,
+): Promise<GenerateResult> {
+  const { before, after } = buildScanPrompt(request.images.length);
+  return callGemini(config, {
+    systemPrompt: SYSTEM_PROMPT,
+    userParts: [
+      { text: before },
+      ...request.images.map((image) => ({
+        inlineData: { mimeType: image.mimeType, data: image.data },
+      })),
+      { text: after },
+    ],
     responseSchema: GEMINI_RESPONSE_SCHEMA,
   });
 }
@@ -153,10 +182,12 @@ export function generateMerge(
 ): Promise<GenerateResult> {
   return callGemini(config, {
     systemPrompt: MERGE_SYSTEM_PROMPT,
-    userPrompt: buildMergePrompt(request),
+    userParts: [{ text: buildMergePrompt(request) }],
     responseSchema: GEMINI_MERGE_SCHEMA,
   });
 }
+
+type GeminiPart = { text: string } | { inlineData: { mimeType: string; data: string } };
 
 /**
  * Wywołuje Gemini (generateContent + Structured Output). Przy 429/5xx próbuje kolejnego modelu z listy —
@@ -164,11 +195,11 @@ export function generateMerge(
  */
 async function callGemini(
   options: GeminiConfig,
-  prompt: { systemPrompt: string; userPrompt: string; responseSchema: JsonValue },
+  prompt: { systemPrompt: string; userParts: GeminiPart[]; responseSchema: JsonValue },
 ): Promise<GenerateResult> {
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: prompt.systemPrompt }] },
-    contents: [{ role: 'user', parts: [{ text: prompt.userPrompt }] }],
+    contents: [{ role: 'user', parts: prompt.userParts }],
     generationConfig: {
       responseMimeType: 'application/json',
       responseJsonSchema: prompt.responseSchema,

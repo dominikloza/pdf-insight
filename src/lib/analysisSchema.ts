@@ -161,6 +161,34 @@ export const mergeRequestSchema = z.object({
 });
 export type MergeRequest = z.infer<typeof mergeRequestSchema>;
 
+/*
+ * F-10: skany bez warstwy tekstowej — strony renderowane do obrazów i odczytywane przez model (OCR).
+ */
+
+/** Najwięcej stron skanu w jednym żądaniu: czas odpowiedzi, rozmiar payloadu i limit CPU Workera. */
+export const MAX_SCAN_PAGES = 5;
+/** Limit jednego obrazu w base64 (~1,1 MB binarnie) — przy ~1240 px szerokości JPEG ma zwykle 150–350 KB. */
+export const SCAN_IMAGE_MAX_CHARS = 1_500_000;
+
+/** Sygnatury plików w base64: JPEG zaczyna się od FF D8 FF („/9j/”), PNG od 89 50 4E 47 („iVBORw0KGgo”). */
+const IMAGE_BASE64_PREFIX = { 'image/jpeg': '/9j/', 'image/png': 'iVBORw0KGgo' } as const;
+
+const scanImageSchema = z
+  .object({
+    mimeType: z.enum(['image/jpeg', 'image/png']),
+    data: z.string().min(100).max(SCAN_IMAGE_MAX_CHARS),
+  })
+  // Tania kontrola (bez dekodowania całego base64 — limit CPU Workera): czy treść zgadza się z typem.
+  .refine((image) => image.data.startsWith(IMAGE_BASE64_PREFIX[image.mimeType]), {
+    error: 'Treść obrazu nie zgadza się z typem MIME.',
+  });
+
+export const scanRequestSchema = z.object({
+  images: z.array(scanImageSchema).min(1).max(MAX_SCAN_PAGES),
+});
+export type ScanImage = z.infer<typeof scanImageSchema>;
+export type ScanRequest = z.infer<typeof scanRequestSchema>;
+
 /** Łączy odpowiedź AI z faktami znanymi frontendowi. Kolejność kluczy zgodna z §4. */
 export function buildAnalysisResult(
   ai: AiAnalysis,
