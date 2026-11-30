@@ -330,3 +330,49 @@ lokalne (frontend z produkcyjnym lub lokalnym backendem), tabela zmiennych środ
     porównujące obie kwoty. Zawężone do zdań bez „250 000” i z wypisaniem treści zdania do ręcznej weryfikacji.
 19. **`wrangler types` dopisał `GEMINI_API_KEY` do wygenerowanych typów** (czyta nazwy z `.dev.vars`). Zanim plik trafi do repo,
     sprawdziłem, że zawiera tylko `GEMINI_API_KEY: string` — wartości klucza nie ma w typach, źródłach, `dist/` ani dokumentacji.
+
+---
+
+## Etap 6 — F-09: historia analiz w localStorage (2026-11-30)
+
+### Prompt
+
+> To lećmy od 09.
+
+### Kluczowe decyzje
+
+- **`src/lib/history.ts` — czyste funkcje z wstrzykiwanym magazynem** (`HistoryStorage = Pick<Storage, …>`), więc logika jest
+  testowana bez przeglądarki (magazyn w pamięci, magazyn z limitem rozmiaru, magazyn rzucający wyjątki).
+- **localStorage = dane niezaufane.** Odczyt waliduje każdy wpis schematem Zod (ten sam `analysisResultSchema`, co odpowiedź AI).
+  Uszkodzony JSON, nie-tablica, wpis niezgodny ze schematem (np. podmieniony `type`, wstrzyknięty `<script>`) → pomijane, bez wyjątku.
+- **Klucz z wersją** `pdf-insight:history:v1` — przyszła zmiana formatu nie wywróci aplikacji u osób ze starymi danymi.
+- **Odporność:** `window.localStorage` w try/catch (samo odwołanie rzuca przy zablokowanych cookies); przy `QuotaExceededError`
+  usuwane są najstarsze wpisy aż zapis się uda; brak magazynu = historia ukryta, reszta aplikacji działa.
+- **Limit 10 wpisów, deduplikacja po nazwie + rozmiarze pliku** — ponowna analiza tego samego pliku zastępuje wpis.
+- **Stan `success` bez obiektu `File`** — wpis z historii nie ma pliku, więc `success` dostał `savedAt: string | null` zamiast `file`.
+  Ponowienie (`retry`) zostało tylko dla stanu błędu. Zapis do historii przez callback `onSuccess` trzymany w `useRef`,
+  żeby `run` pozostał stabilny i zawsze wołał aktualną funkcję.
+- **Synchronizacja kart** — zdarzenie `storage` odświeża listę, gdy historia zmieni się w innej karcie.
+- **UI:** lista „Ostatnie analizy” pod polem wgrywania; każdy wiersz to przycisk (klawiatura), osobny przycisk usuwania 44 px
+  z `aria-label`, „Wyczyść historię” z potwierdzeniem w miejscu (bez `window.confirm`). Czas zapisu względny do 7 dni
+  („przed chwilą”, „wczoraj”), potem data bezwzględna (break-ui). Wynik z historii ma etykietę „Z historii · zapisano …”.
+- **Prywatność:** informacja w bloku prywatności, że wyniki zostają tylko lokalnie i można je usunąć.
+
+### Weryfikacja
+
+- 16 nowych testów (razem 204): zapis/odczyt/kolejność, limit, deduplikacja, usuwanie, czyszczenie, uszkodzony JSON,
+  wpisy niezgodne ze schematem, przepełniony magazyn, magazyn niedostępny, czas względny.
+- **E2E w headless Edge (CDP), 11/11:** analiza → wpis w localStorage → lista po powrocie → trwałość po przeładowaniu →
+  otwarcie wpisu **bez** żądania do `/api/analyze` → fokus na wyniku → 360 px bez przewijania w poziomie → usunięcie →
+  zepsuty JSON i wpis niezgodny ze schematem nie psują aplikacji → zero wyjątków JS.
+
+### Gdzie AI się pomyliło i jak to poprawiliśmy
+
+20. **Moja komenda commita interfejsu (Etap 4) nie zadziałała** — zawierała ścieżkę `src/api/.gitkeep`, usuniętą już w poprzednim
+    commicie, więc `git add` przerwał się w całości. Na `main` trafiły logika, poprawki AI i README, ale bez komponentów —
+    CI wdrożyłby starą stronę, a README opisywałby aplikację, której nie ma. Wykryte przez porównanie `git log --stat`
+    z `git status` przed rozpoczęciem F-09; brakujący commit wykonany i zweryfikowany w CI (lint → test → build → deploy ✅).
+    Wniosek: po serii commitów sprawdzać `git status` i zawartość commitów, a nie tylko komunikaty.
+21. **`private readonly` w parametrze konstruktora w teście** — znów `erasableSyntaxOnly` (jak w Etapie 3); `tsc` to wyłapał.
+22. **Fałszywy alarm w teście E2E** — selektor `#history-heading ~ ul` zakładał, że lista jest rodzeństwem nagłówka, a nagłówek
+    jest zagnieżdżony w `<div>`. Dane były w localStorage, więc problem był w teście, nie w aplikacji — poprawiony selektor.

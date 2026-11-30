@@ -49,6 +49,7 @@ Przepływ z CLAUDE.md (§1) jest spełniony w całości: wgranie (drag & drop lu
 - **Walidacja ponad to, co gwarantuje model.** Structured Output pilnuje kluczy, typów i enumów. Zod dodatkowo sprawdza: 3–5 zdań podsumowania (własny licznik odporny na „sp. z o.o.”, „prof.”, „r.”), 3–7 punktów, prawdziwe daty (`2026-02-30` odpada), kody ISO 639-1 i ISO 4217 z jawnych list, `null`/`[]` zamiast pustych wartości. Niezgodna odpowiedź → **1 automatyczny retry**, potem komunikat z przyciskiem „Spróbuj ponownie”.
 - **Jakość odpowiedzi mierzona, nie zakładana.** Plik testowy zawiera pułapkę: budżet maksymalny 250 000 zł (wspomniany raz) obok wynagrodzenia 184 500 zł (powtórzonego 4 razy). Pomiar powtarzanych wywołań: domyślne ustawienie modelu mylił je w ~1 na 6 odpowiedzi, `thinkingLevel: LOW` w 6/10, **`MEDIUM` w 0/16** (kosztem ~2,5 s). Stąd `GEMINI_THINKING_LEVEL=MEDIUM`.
 - **Długie dokumenty:** tekst przycinany na granicy strony do 120 tys. znaków (limit Workera) z widoczną informacją „przeanalizowano strony 1–N z M”, zamiast błędu.
+- **Historia analiz (F-09):** 10 ostatnich wyników w `localStorage` (klucz z wersją `pdf-insight:history:v1`). Każdy wpis jest przy odczycie walidowany tym samym schematem Zod — zawartość magazynu to dane niezaufane, więc uszkodzone lub niezgodne wpisy są pomijane. Przepełniony lub zablokowany magazyn nie psuje aplikacji. Otwarcie wpisu nie wywołuje API; ponowna analiza tego samego pliku zastępuje wpis. Użytkownik może usunąć pojedynczy wpis lub całą historię, a UI informuje, że dane zostają tylko w tej przeglądarce.
 - **UI/UX** wg skilli Emila Kowalskiego ([aiforui.dev/skills](https://aiforui.dev/skills)): reakcja przycisków na wciśnięcie, krótkie animacje `ease-out` z obsługą `prefers-reduced-motion`, poprawki mobilne (safe area, brak tap-highlight, `theme-color` dla obu motywów), test skrajnych danych (`break-ui`) — długie nazwy, nierozdzielne URL-e, pisma nie-łacińskie, puste encje. Układ sprawdzony automatycznie przy 360 px we wszystkich stanach.
 - **Dostępność:** obsługa klawiaturą (zakładki WAI-ARIA ze strzałkami), fokus przenoszony na nagłówek nowego stanu, `aria-live` dla zmian stanu, cele dotykowe 44 px, kontrast ≥ 4.5:1 w jasnym i ciemnym motywie.
 
@@ -110,12 +111,12 @@ npm run dev
 
 ## Skrypty
 
-| Polecenie                                               | Działanie                                                                                                                                                   |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev` / `build` / `preview`                     | Vite: dev server, build produkcyjny (`tsc -b` + `vite build`), podgląd buildu                                                                               |
-| `npm run lint` / `typecheck` / `format:check`           | ESLint (`strictTypeChecked`, zakaz `any`, `console.log`, `dangerouslySetInnerHTML`), `tsc`, Prettier                                                        |
-| `npm test`                                              | Vitest — 188 testów (schemat Zod, licznik zdań, walidacja pliku, formatowanie, klient API z retry, Worker: CORS, limity, prompt injection, fallback modeli) |
-| `npm run worker:dev` / `worker:deploy` / `worker:types` | Wrangler: lokalny Worker, deploy, generowanie typów                                                                                                         |
+| Polecenie                                               | Działanie                                                                                                                                                                           |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev` / `build` / `preview`                     | Vite: dev server, build produkcyjny (`tsc -b` + `vite build`), podgląd buildu                                                                                                       |
+| `npm run lint` / `typecheck` / `format:check`           | ESLint (`strictTypeChecked`, zakaz `any`, `console.log`, `dangerouslySetInnerHTML`), `tsc`, Prettier                                                                                |
+| `npm test`                                              | Vitest — 204 testy (schemat Zod, licznik zdań, walidacja pliku, formatowanie, historia w localStorage, klient API z retry, Worker: CORS, limity, prompt injection, fallback modeli) |
+| `npm run worker:dev` / `worker:deploy` / `worker:types` | Wrangler: lokalny Worker, deploy, generowanie typów                                                                                                                                 |
 
 ## Struktura
 
@@ -138,4 +139,4 @@ docs/           zrzuty ekranu
 - **AI może się mylić** — walidacja Zod sprawdza format, nie prawdziwość treści. Kolejność kwot bywa nieoptymalna (np. kapitał zakładowy na początku listy).
 - **Ochrona Workera** — `Origin` da się podrobić poza przeglądarką; przed nadużyciem chroni rate limiting per IP (działa per lokalizacja Cloudflare, więc jest przybliżony).
 - **Przeglądarki** — wymagane nowoczesne (Chrome 116+, Safari 17.4+, Firefox 124+) ze względu na `AbortSignal.any`.
-- **Brak historii analiz** — wynik znika po odświeżeniu strony (F-09, SHOULD).
+- **Historia jest lokalna** — nie synchronizuje się między urządzeniami ani przeglądarkami; znika po wyczyszczeniu danych strony.
