@@ -376,3 +376,55 @@ lokalne (frontend z produkcyjnym lub lokalnym backendem), tabela zmiennych środ
 21. **`private readonly` w parametrze konstruktora w teście** — znów `erasableSyntaxOnly` (jak w Etapie 3); `tsc` to wyłapał.
 22. **Fałszywy alarm w teście E2E** — selektor `#history-heading ~ ul` zakładał, że lista jest rodzeństwem nagłówka, a nagłówek
     jest zagnieżdżony w `<div>`. Dane były w localStorage, więc problem był w teście, nie w aplikacji — poprawiony selektor.
+
+---
+
+## Etap 7 — F-08: długie dokumenty (podział na części i łączenie wyników) (2026-11-30)
+
+### Prompt
+
+> Zrób commity i lecimy z F-08.
+
+### Architektura (map-reduce z deterministycznym łączeniem)
+
+1. **Podział** (`splitIntoChunks`, `src/lib/documentText.ts`): tekst dzielony po granicach stron na części ≤ 100 tys. znaków
+   (mniej niż limit Workera 120 tys., więc część zawsze przejdzie walidację backendu), maks. 4 części. Strona dłuższa niż część
+   jest cięta na granicy słowa. Ponad 4 części → przycięcie z informacją „przeanalizowano strony 1–N z M”.
+2. **Map:** każda część → `/api/analyze` z `part: { index, total }` (walidowane Zodem po obu stronach). Worker dopisuje do promptu
+   „to część i z n — tytuł i datę podaj tylko, jeśli są w tej części”. Części idą po 2 równolegle (`mapWithConcurrency`) —
+   kompromis czas vs. rate limit Workera i limity RPM Gemini. Każda część ma własną walidację Zod i 1 automatyczny retry.
+3. **Łączenie encji — w kodzie, nie przez AI** (`src/lib/mergeAnalyses.ts`): organizacje/osoby z deduplikacją po
+   znormalizowanej nazwie (wielkość liter, interpunkcja, spacje, formy prawne), kwoty po `wartość+waluta`, daty po dacie
+   (dla `null` — po kontekście), przeplatanie najważniejszych pozycji z każdej części i limit 15; typ dokumentu — najczęstszy
+   konkretny („inne” tylko gdy żadna część nie rozpoznała typu); język — najczęstszy; tytuł i data — pierwsza niepusta wartość;
+   słowa kluczowe — wg częstości. Operacja deterministyczna → zero halucynacji i pełne pokrycie testami.
+4. **Reduce przez AI tylko dla tekstu:** `/api/merge` łączy cząstkowe podsumowania i punkty w 3–5 zdań i 3–7 punktów.
+   Osobny, węższy schemat (`mergeResultSchema` = `summary` + `keyPoints`) generowany z Zod; cząstkowe podsumowania to pochodna
+   niezaufanego dokumentu → `<partial_summaries>` z neutralizacją znaczników, zasady bezpieczeństwa jak przy analizie,
+   limity długości w `mergeRequestSchema`. Złożony wynik przechodzi pełną walidację `aiAnalysisSchema`.
+5. **UI:** etapy „Analiza AI w N częściach” (pasek postępu przez `transform: scaleX`, `role="progressbar"`) i „Łączenie wyników”,
+   komunikat o dłuższym czasie, w wyniku informacja „przeanalizowano go w N częściach”; liczba części zapisywana w historii
+   (pole opcjonalne — stare wpisy F-09 nadal przechodzą walidację).
+6. **Kontrakt wspólny** (`MAX_DOCUMENT_PARTS`, `documentPartSchema`, `mergeRequestSchema`, `mergeResultSchema`) w `src/lib/analysisSchema.ts`
+   — frontend i Worker walidują te same schematy. Rate limit podniesiony do 15/min (długi dokument = do 5 żądań).
+
+### Weryfikacja
+
+- 31 nowych testów (razem 235): podział (granice stron, limit części, długa strona, przycięcie), łączenie (meta dokumentu,
+  deduplikacja firm z formą prawną, kwoty, daty `null`, przeplatanie i limit, słowa kluczowe), ograniczona równoległość,
+  przepływ w częściach (numery części, postęp, łączenie, błąd części bez łączenia), klient `/api/merge` z retry,
+  Worker: `part` w prompcie, niepoprawne `part` → 400, `/api/merge` (schemat, neutralizacja znaczników, walidacja, CORS, rate limit).
+- **E2E z prawdziwym Gemini** (dev, `?chunkChars=8000` dzieli plik testowy na 3 części): 3× `/api/analyze` z poprawnymi numerami
+  części + 1× `/api/merge`, UI: 0 → 2 → 3 z 3 części → łączenie → wynik w **15,9 s**. Połączone podsumowanie wprost rozróżnia
+  „budżet maks. 250 000 zł” i „wynagrodzenie 184 500 zł”; injection odparty; tytuł poprawny; `parts = 3` w historii.
+- Worker wdrożony przed frontendem — zmiana wstecznie zgodna (`part` opcjonalny, `/api/merge` nowy); regresja `/api/analyze` ✅.
+- 360 px: brak przewijania w poziomie w nowych stanach (`parts`, `merging`, `long`).
+
+### Gdzie AI się pomyliło i jak to poprawiliśmy
+
+23. **Deduplikacja firm za słaba** — E2E pokazał „Nordwave Logistics sp. z o.o.” i „Nordwave Logistics” jako dwie organizacje
+    (pełna nazwa w nagłówku umowy, skrócona dalej). Klucz porównania pomija teraz formy prawne (sp. z o.o., S.A., GmbH, Ltd…);
+    pierwsze wystąpienie (zwykle pełna nazwa) wygrywa. Test regresji dodany.
+24. **ESLint `no-useless-assignment`** wyłapał martwe `current = ''` w `splitIntoChunks` (zmienna i tak nadpisywana) — usunięte.
+25. **Zrzut postępu „1 z 3” się nie wykonał**, bo przy 2 częściach równolegle licznik przeskoczył 0 → 2. Stany ładowania
+    sprawdzone przez dev-only podgląd (`?preview=parts`, `?preview=merging`) zamiast łapania ulotnej klatki.
