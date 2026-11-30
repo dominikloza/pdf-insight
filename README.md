@@ -11,6 +11,12 @@ Wgraj PDF i w kilka sekund otrzymaj podsumowanie, kluczowe punkty, kwoty, daty i
 
 Zrzuty pochodzą z prawdziwej analizy pliku [`fixtures/Test_PDF_Insight_umowa_14-2026.pdf`](fixtures/Test_PDF_Insight_umowa_14-2026.pdf) — wykonane automatycznie (headless Edge + Chrome DevTools Protocol) na produkcyjnym demo z produkcyjnym backendem.
 
+<p>
+  <img src="docs/screenshot-ocr.png" alt="Wynik OCR skanu faktury bez warstwy tekstowej: komunikat o odczycie z obrazów stron, numer faktury, data, podsumowanie, kluczowe punkty i kwoty" width="640">
+</p>
+
+Skan bez warstwy tekstowej ([`fixtures/Test_skan_faktura_bez_tekstu.pdf`](fixtures/Test_skan_faktura_bez_tekstu.pdf), F-10) — tekst odczytany z obrazu strony przez Gemini Vision w 4,4 s.
+
 ---
 
 ## Jak to działa
