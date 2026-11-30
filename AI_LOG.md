@@ -182,3 +182,12 @@ Prawdziwe podsumowanie z próby 2 jest testem regresji licznika zdań (`sentence
    dalej obsługiwał port 8787, więc nowy Worker z kluczem był niewidoczny i odpowiedź brzmiała `SERVER_MISCONFIGURED`.
    Diagnoza przez `Get-NetTCPConnection` + listę procesów; rozwiązanie: zamykanie całego drzewa procesów (`taskkill /T`).
 9. **ESLint lintował `worker/.wrangler/tmp`** — wzorzec `'.wrangler'` w `globalIgnores` działa tylko w katalogu głównym → `'**/.wrangler'`.
+
+### Wdrożenie produkcyjne Workera
+
+- URL: https://pdf-insight-api.dominikloza.workers.dev (`GET /health`, `POST /api/analyze`).
+- Sekret `GEMINI_API_KEY` ustawiony przez `wrangler secret put` — nie ma go w repo, w `wrangler.jsonc` ani w bundlu frontendu.
+- Smoke test produkcji: preflight z `https://dominikloza.github.io` → 204 z CORS; obcy origin i brak Origin → 403;
+  analiza pliku testowego → 200 w 3,8 s, injection odparty.
+- Problem: pierwsze `wrangler deploy` (bez TTY) nie mogło samo zarejestrować subdomeny `workers.dev` (`pdf-insight` zajęte),
+  a link z komunikatu błędu zwracał 404. Rozwiązanie: `wrangler deploy` w interaktywnym terminalu użytkownika — Wrangler pyta o nazwę subdomeny.
