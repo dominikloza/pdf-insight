@@ -1,7 +1,8 @@
+import { MAX_DOCUMENT_PARTS } from './analysisSchema';
+
 /**
- * Limit tekstu wysyłanego do API — musi być zgodny z MAX_TEXT_CHARS w worker/wrangler.jsonc.
- * Backend wymusza go niezależnie; tutaj przycinamy tekst wcześniej, żeby długi dokument dał wynik
- * (z widoczną informacją o przycięciu) zamiast błędu 413.
+ * Limit tekstu jednego żądania — zgodny z MAX_TEXT_CHARS w worker/wrangler.jsonc (backend wymusza go
+ * niezależnie). Fragmenty (CHUNK_CHARS) są celowo mniejsze, więc nigdy go nie przekraczają.
  */
 export const MAX_TEXT_CHARS = 120_000;
 
@@ -25,31 +26,74 @@ export function hasMeaningfulText(text: string): boolean {
   return (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= MIN_MEANINGFUL_CHARS;
 }
 
-export interface LimitedText {
-  text: string;
+/**
+ * F-08: rozmiar fragmentu długiego dokumentu. Mniejszy niż limit Workera (MAX_TEXT_CHARS), żeby
+ * fragment zawsze przeszedł walidację backendu; ok. 25–35 tys. tokenów — szybka odpowiedź modelu.
+ */
+export const CHUNK_CHARS = 100_000;
+
+export interface TextChunks {
+  /** Fragmenty tekstu w kolejności dokumentu (1 fragment = krótki dokument). */
+  chunks: string[];
   /** Liczba stron (od początku), których tekst w całości trafił do analizy. */
   analyzedPages: number;
+  /** Tekst przekroczył `maxChunks` × `chunkChars` — dalsza część nie została przeanalizowana. */
   truncated: boolean;
 }
 
-/** Skleja strony do limitu znaków, ucinając na granicy strony (a gdy pierwsza strona jest za długa — w jej środku). */
-export function limitText(
-  pages: readonly string[],
-  maxChars: number = MAX_TEXT_CHARS,
-): LimitedText {
-  const normalized = pages.map(normalizeText);
-  let text = '';
-  let analyzedPages = 0;
+/** Tnie zbyt długą pojedynczą stronę na kawałki, najlepiej na granicy słowa. */
+function splitLongPage(page: string, chunkChars: number): string[] {
+  const pieces: string[] = [];
+  let rest = page;
+  while (rest.length > chunkChars) {
+    const space = rest.lastIndexOf(' ', chunkChars);
+    const cut = space > chunkChars * 0.8 ? space : chunkChars;
+    pieces.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) pieces.push(rest);
+  return pieces;
+}
 
-  for (const page of normalized) {
-    const candidate = text === '' ? page : `${text}${PAGE_SEPARATOR}${page}`;
-    if (candidate.length > maxChars) {
-      if (analyzedPages === 0) text = candidate.slice(0, maxChars);
-      return { text: text.trim(), analyzedPages, truncated: true };
+/**
+ * Dzieli tekst dokumentu na fragmenty po granicach stron (strona nigdy nie jest rozdzielana między
+ * fragmenty, chyba że sama przekracza `chunkChars`). Po `maxChunks` fragmentach reszta jest pomijana
+ * i zgłaszana jako `truncated` — UI informuje, które strony przeanalizowano.
+ */
+export function splitIntoChunks(
+  pages: readonly string[],
+  chunkChars: number = CHUNK_CHARS,
+  maxChunks: number = MAX_DOCUMENT_PARTS,
+): TextChunks {
+  const chunks: string[] = [];
+  let current = '';
+  let analyzedPages = 0;
+  const full = () => chunks.length >= maxChunks;
+
+  for (const page of pages.map(normalizeText)) {
+    const candidate = current ? `${current}${PAGE_SEPARATOR}${page}` : page;
+    if (candidate.length <= chunkChars) {
+      current = candidate;
+      analyzedPages += 1;
+      continue;
     }
-    text = candidate;
+
+    // Bieżący fragment jest pełny — zamykamy go; `current` zostanie nadpisane poniżej.
+    if (current) {
+      chunks.push(current);
+      if (full()) return { chunks, analyzedPages, truncated: true };
+    }
+
+    const pieces = splitLongPage(page, chunkChars);
+    const last = pieces.pop() ?? '';
+    for (const piece of pieces) {
+      chunks.push(piece);
+      if (full()) return { chunks, analyzedPages, truncated: true };
+    }
+    current = last;
     analyzedPages += 1;
   }
 
-  return { text: text.trim(), analyzedPages, truncated: false };
+  if (current.trim()) chunks.push(current);
+  return { chunks, analyzedPages, truncated: false };
 }

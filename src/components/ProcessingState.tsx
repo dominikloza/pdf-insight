@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AnalysisStage } from '../lib/analyzeDocument';
+import type { AnalysisProgress, AnalysisStage } from '../lib/analyzeDocument';
 import { cx } from '../lib/cx';
 import { formatSeconds } from '../lib/format';
 import { Button } from './Button';
@@ -9,14 +9,16 @@ import { CheckIcon, Spinner } from './icons';
 interface ProcessingStateProps {
   file: File;
   stage: AnalysisStage;
+  /** F-08: postęp fragmentów długiego dokumentu; null = analiza w jednym kroku. */
+  progress: AnalysisProgress | null;
   startedAt: number;
   onCancel: () => void;
 }
 
-const STEPS = [
-  { key: 'reading', label: 'Odczyt tekstu z PDF' },
-  { key: 'analyzing', label: 'Analiza AI: podsumowanie i dane' },
-] as const;
+interface Step {
+  key: 'reading' | 'analyzing' | 'merging';
+  label: string;
+}
 
 function useElapsed(startedAt: number): number {
   const [now, setNow] = useState(() => performance.now());
@@ -31,11 +33,35 @@ function useElapsed(startedAt: number): number {
   return Math.max(0, now - startedAt);
 }
 
+function stepIndex(stage: AnalysisStage): number {
+  if (stage === 'reading') return 0;
+  if (stage === 'merging') return 2;
+  return 1;
+}
+
 /** F-06: stan ładowania z etapami — użytkownik widzi, co się dzieje, a nie tylko spinner. */
-export function ProcessingState({ file, stage, startedAt, onCancel }: ProcessingStateProps) {
+export function ProcessingState({
+  file,
+  stage,
+  progress,
+  startedAt,
+  onCancel,
+}: ProcessingStateProps) {
   const elapsed = useElapsed(startedAt);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const activeIndex = stage === 'reading' ? 0 : 1;
+  const activeIndex = stepIndex(stage);
+  const inParts = progress !== null && progress.total > 1;
+
+  const steps: Step[] = [
+    { key: 'reading', label: 'Odczyt tekstu z PDF' },
+    {
+      key: 'analyzing',
+      label: inParts
+        ? `Analiza AI w ${String(progress.total)} częściach`
+        : 'Analiza AI: podsumowanie i dane',
+    },
+    ...(inParts ? [{ key: 'merging', label: 'Łączenie wyników w jeden raport' } as const] : []),
+  ];
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -67,7 +93,7 @@ export function ProcessingState({ file, stage, startedAt, onCancel }: Processing
       </div>
 
       <ol className="mt-6 space-y-3">
-        {STEPS.map((step, index) => {
+        {steps.map((step, index) => {
           const done = index < activeIndex;
           const active = index === activeIndex;
           return (
@@ -83,16 +109,42 @@ export function ProcessingState({ file, stage, startedAt, onCancel }: Processing
                 {done && <CheckIcon className="size-4" strokeWidth={2.5} />}
                 {active && <Spinner className="size-6" />}
               </span>
-              <div className="min-w-0 pt-0.5">
+              <div className="min-w-0 flex-1 pt-0.5">
                 <p className={cx('text-[15px]', active ? 'font-medium' : done ? '' : 'text-muted')}>
                   {step.label}
                   <span className="sr-only">
                     {done ? ' — zakończono' : active ? ' — w toku' : ' — oczekuje'}
                   </span>
                 </p>
-                {active && step.key === 'analyzing' && stage === 'retrying' && (
+
+                {step.key === 'analyzing' && inParts && (
+                  <div className="mt-2 max-w-xs">
+                    {/* Postęp przez transform: scaleX — animujemy tylko transform (emil-design-eng). */}
+                    <div
+                      className="h-1.5 overflow-hidden rounded-full bg-subtle"
+                      role="progressbar"
+                      aria-label="Postęp analizy fragmentów"
+                      aria-valuemin={0}
+                      aria-valuemax={progress.total}
+                      aria-valuenow={progress.completed}
+                    >
+                      <div
+                        className="h-full origin-left rounded-full bg-accent transition-transform duration-300 ease-out-strong"
+                        style={{
+                          transform: `scaleX(${String(progress.completed / progress.total)})`,
+                        }}
+                      />
+                    </div>
+                    <p className="mt-1 text-xs text-muted tabular-nums">
+                      {/* „z N części” — dopełniacz ma tę samą formę dla każdej liczby. */}
+                      Ukończono {progress.completed} z {progress.total} części
+                    </p>
+                  </div>
+                )}
+
+                {active && stage === 'retrying' && (
                   <p className="mt-0.5 text-sm text-warning-ink animate-enter">
-                    Odpowiedź AI nie przeszła walidacji — automatycznie ponawiam (1/1).
+                    Odpowiedź AI nie przeszła walidacji — automatycznie ponawiam.
                   </p>
                 )}
               </div>
@@ -101,7 +153,11 @@ export function ProcessingState({ file, stage, startedAt, onCancel }: Processing
         })}
       </ol>
 
-      <p className="mt-6 text-sm text-muted">Zwykle trwa to 5–15 sekund.</p>
+      <p className="mt-6 text-sm text-muted">
+        {inParts
+          ? 'Długi dokument jest analizowany w częściach — może to potrwać do minuty.'
+          : 'Zwykle trwa to 5–15 sekund.'}
+      </p>
 
       <div className="mt-4 border-t border-line pt-4">
         <Button variant="ghost" onClick={onCancel} className="-ml-2">

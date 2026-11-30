@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { requestAnalysis } from '../api/client';
+import { requestAnalysis, requestMerge } from '../api/client';
 import { getApiUrl } from '../api/config';
-import { analyzeDocument, type AnalysisOutcome, type AnalysisStage } from './analyzeDocument';
+import {
+  analyzeDocument,
+  type AnalysisOutcome,
+  type AnalysisProgress,
+  type AnalysisStage,
+} from './analyzeDocument';
 import { AppError, toAppError } from './errors';
 import { pickSingleFile } from './fileValidation';
 import { extractPdfText } from './pdfText';
@@ -12,7 +17,14 @@ import { extractPdfText } from './pdfText';
  */
 export type AnalysisState =
   | { status: 'idle'; fileError: AppError | null }
-  | { status: 'processing'; file: File; stage: AnalysisStage; startedAt: number }
+  | {
+      status: 'processing';
+      file: File;
+      stage: AnalysisStage;
+      /** F-08: postęp fragmentów długiego dokumentu; null = analiza w jednym kroku. */
+      progress: AnalysisProgress | null;
+      startedAt: number;
+    }
   | { status: 'success'; outcome: AnalysisOutcome; durationMs: number; savedAt: string | null }
   | { status: 'error'; file: File; error: AppError };
 
@@ -30,6 +42,16 @@ interface UseAnalysisOptions {
 
 const INITIAL_STATE: AnalysisState = { status: 'idle', fileError: null };
 
+/**
+ * TYLKO DEV: `?chunkChars=8000` wymusza mniejsze fragmenty, żeby przetestować F-08 na krótkim pliku
+ * przykładowym. W produkcji `import.meta.env.DEV` jest stałą `false` i cała gałąź znika z bundla.
+ */
+function devChunkChars(): number | undefined {
+  if (!import.meta.env.DEV) return undefined;
+  const value = Number(new URLSearchParams(window.location.search).get('chunkChars'));
+  return Number.isFinite(value) && value >= 1000 ? value : undefined;
+}
+
 export function useAnalysis({ initialState = INITIAL_STATE, onSuccess }: UseAnalysisOptions = {}) {
   const [state, setState] = useState<AnalysisState>(initialState);
   const controllerRef = useRef<AbortController | null>(null);
@@ -46,17 +68,32 @@ export function useAnalysis({ initialState = INITIAL_STATE, onSuccess }: UseAnal
     const controller = new AbortController();
     controllerRef.current = controller;
     const startedAt = performance.now();
-    setState({ status: 'processing', file, stage: 'reading', startedAt });
+    let stage: AnalysisStage = 'reading';
+    let progress: AnalysisProgress | null = null;
+    const publish = () => {
+      if (!controller.signal.aborted) {
+        setState({ status: 'processing', file, stage, progress, startedAt });
+      }
+    };
+    publish();
 
     try {
       const outcome = await analyzeDocument(file, {
         extract: extractPdfText,
         request: requestAnalysis,
+        merge: requestMerge,
         apiUrl: getApiUrl(),
         signal: controller.signal,
-        onStage: (stage) => {
-          if (!controller.signal.aborted)
-            setState({ status: 'processing', file, stage, startedAt });
+        chunkChars: devChunkChars(),
+        onStage: (next) => {
+          stage = next;
+          publish();
+        },
+        onProgress: (next) => {
+          progress = next;
+          // Ukończony fragment kończy ewentualną ponowną próbę — komunikat „ponawiam” znika.
+          if (stage === 'retrying') stage = 'analyzing';
+          publish();
         },
       });
       if (controller.signal.aborted) return;

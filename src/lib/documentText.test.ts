@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasMeaningfulText, limitText, normalizeText } from './documentText';
+import { hasMeaningfulText, normalizeText, splitIntoChunks } from './documentText';
 import { hasPdfHeader } from './pdfText';
 
 describe('normalizeText', () => {
@@ -19,27 +19,55 @@ describe('hasMeaningfulText', () => {
   });
 });
 
-describe('limitText', () => {
-  it('skleja wszystkie strony, gdy mieszczą się w limicie', () => {
-    expect(limitText(['Strona 1', 'Strona 2'], 100)).toEqual({
-      text: 'Strona 1\n\nStrona 2',
+describe('splitIntoChunks (F-08)', () => {
+  const page = (letter: string, length = 40) => letter.repeat(length);
+
+  it('krótki dokument → 1 fragment ze wszystkimi stronami', () => {
+    expect(splitIntoChunks(['Strona 1', 'Strona 2'], 100)).toEqual({
+      chunks: ['Strona 1\n\nStrona 2'],
       analyzedPages: 2,
       truncated: false,
     });
   });
 
-  it('ucina na granicy strony i zgłasza przycięcie', () => {
-    const pages = ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)];
-    const result = limitText(pages, 90);
-    expect(result.analyzedPages).toBe(2);
-    expect(result.truncated).toBe(true);
-    expect(result.text).not.toContain('c');
-    expect(result.text.length).toBeLessThanOrEqual(90);
+  it('dzieli po granicach stron — strona nie jest rozdzielana między fragmenty', () => {
+    const result = splitIntoChunks([page('a'), page('b'), page('c'), page('d')], 90);
+    expect(result.chunks).toEqual([`${page('a')}\n\n${page('b')}`, `${page('c')}\n\n${page('d')}`]);
+    expect(result).toMatchObject({ analyzedPages: 4, truncated: false });
   });
 
-  it('gdy już pierwsza strona przekracza limit — bierze jej początek', () => {
-    const result = limitText(['x'.repeat(500)], 100);
-    expect(result).toEqual({ text: 'x'.repeat(100), analyzedPages: 0, truncated: true });
+  it('każdy fragment mieści się w limicie znaków', () => {
+    const pages = Array.from({ length: 30 }, (_, i) => `Strona ${String(i)} `.repeat(20));
+    const { chunks } = splitIntoChunks(pages, 1000, 10);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(1000);
+  });
+
+  it('po maksymalnej liczbie fragmentów przycina i podaje liczbę przeanalizowanych stron', () => {
+    const pages = [page('a'), page('b'), page('c'), page('d'), page('e')];
+    const result = splitIntoChunks(pages, 50, 3);
+    expect(result.chunks).toEqual([page('a'), page('b'), page('c')]);
+    expect(result).toMatchObject({ analyzedPages: 3, truncated: true });
+  });
+
+  it('strona dłuższa niż fragment jest cięta na granicy słowa', () => {
+    const words = 'słowo '.repeat(40).trim(); // 239 znaków
+    const result = splitIntoChunks([words], 100, 4);
+    expect(result.chunks.length).toBe(3);
+    for (const chunk of result.chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(100);
+      expect(chunk.startsWith('słowo')).toBe(true);
+    }
+    expect(result).toMatchObject({ analyzedPages: 1, truncated: false });
+  });
+
+  it('pojedyncza ogromna strona ponad limit fragmentów → przycięta, 0 pełnych stron', () => {
+    const result = splitIntoChunks(['x'.repeat(500)], 100, 2);
+    expect(result).toEqual({
+      chunks: ['x'.repeat(100), 'x'.repeat(100)],
+      analyzedPages: 0,
+      truncated: true,
+    });
   });
 });
 

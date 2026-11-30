@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { aiAnalysisSchema, type AiAnalysis } from '../lib/analysisSchema';
+import {
+  aiAnalysisSchema,
+  mergeResultSchema,
+  type AiAnalysis,
+  type DocumentPart,
+  type MergeRequest,
+  type MergeResult,
+} from '../lib/analysisSchema';
 import { AppError, type AppErrorCode } from '../lib/errors';
 
 /** Worker kończy wywołanie AI po 25 s; dajemy zapas na transfer i ewentualny fallback modelu. */
@@ -25,11 +32,13 @@ const WORKER_ERRORS: Record<string, WorkerErrorMapping> = {
   PAYLOAD_TOO_LARGE: { code: 'TEXT_TOO_LONG', retryable: false },
 };
 
-export interface AnalysisResponse {
-  analysis: AiAnalysis;
+export interface ValidatedResponse<T> {
+  analysis: T;
   model: string;
   attempts: number;
 }
+
+export type AnalysisResponse = ValidatedResponse<AiAnalysis>;
 
 export interface RequestOptions {
   apiUrl: string;
@@ -45,17 +54,21 @@ interface RawAnalysis {
 }
 
 /** Zwraca `null`, gdy odpowiedź AI jest niepoprawna i kwalifikuje się do automatycznej ponownej próby. */
-async function callApi(text: string, options: RequestOptions): Promise<RawAnalysis | null> {
+async function callApi(
+  path: string,
+  payload: unknown,
+  options: RequestOptions,
+): Promise<RawAnalysis | null> {
   const fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
   const timeout = AbortSignal.timeout(CLIENT_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
   let response: Response;
   try {
-    response = await fetchFn(`${options.apiUrl}/api/analyze`, {
+    response = await fetchFn(`${options.apiUrl}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify(payload),
       signal,
     });
   } catch {
@@ -98,19 +111,21 @@ async function callApi(text: string, options: RequestOptions): Promise<RawAnalys
 }
 
 /**
- * Wysyła tekst do Workera i waliduje odpowiedź Zodem (F-04). Jeśli odpowiedź nie przejdzie walidacji
+ * Wysyła żądanie do Workera i waliduje odpowiedź Zodem (F-04). Jeśli odpowiedź nie przejdzie walidacji
  * (albo Worker zgłosi niepoprawny JSON od modelu), wykonuje 1 automatyczną ponowną próbę,
  * a dopiero potem zgłasza błąd użytkownikowi (CLAUDE.md §4).
  */
-export async function requestAnalysis(
-  text: string,
+async function postValidated<T>(
+  path: string,
+  payload: unknown,
+  schema: z.ZodType<T>,
   options: RequestOptions,
-): Promise<AnalysisResponse> {
+): Promise<ValidatedResponse<T>> {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     if (attempt > 1) options.onRetry?.();
 
-    const raw = await callApi(text, options);
-    const parsed = aiAnalysisSchema.safeParse(raw?.analysis);
+    const raw = await callApi(path, payload, options);
+    const parsed = schema.safeParse(raw?.analysis);
     if (raw && parsed.success) {
       return { analysis: parsed.data, model: raw.model, attempts: attempt };
     }
@@ -127,4 +142,21 @@ export async function requestAnalysis(
     'Model AI dwukrotnie zwrócił dane niezgodne ze schematem. Spróbuj ponownie.',
     true,
   );
+}
+
+/** Analiza całego dokumentu albo jego fragmentu (F-08: `part`). */
+export function requestAnalysis(
+  text: string,
+  options: RequestOptions & { part?: DocumentPart },
+): Promise<AnalysisResponse> {
+  const payload = options.part ? { text, part: options.part } : { text };
+  return postValidated('/api/analyze', payload, aiAnalysisSchema, options);
+}
+
+/** F-08: połączenie cząstkowych podsumowań w jedno — ta sama walidacja Zod i automatyczny retry. */
+export function requestMerge(
+  request: MergeRequest,
+  options: RequestOptions,
+): Promise<ValidatedResponse<MergeResult>> {
+  return postValidated('/api/merge', request, mergeResultSchema, options);
 }

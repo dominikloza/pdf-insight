@@ -1,4 +1,5 @@
 import type { AnalysisResult } from './analysisSchema';
+import type { AnalysisProgress, AnalysisStage } from './analyzeDocument';
 import { AppError } from './errors';
 import type { AnalysisState } from './useAnalysis';
 
@@ -12,8 +13,11 @@ export const PREVIEW_STATES = [
   'worst',
   'empty',
   'saved',
+  'long',
   'processing',
   'retrying',
+  'parts',
+  'merging',
   'error',
   'no-text',
 ] as const;
@@ -152,8 +156,15 @@ function previewFile(name: string, size: number): File {
 
 function success(
   result: AnalysisResult,
-  truncated = false,
-  savedAt: string | null = null,
+  {
+    truncated = false,
+    savedAt = null,
+    parts = 1,
+  }: {
+    truncated?: boolean;
+    savedAt?: string | null;
+    parts?: number;
+  } = {},
 ): AnalysisState {
   return {
     status: 'success',
@@ -162,10 +173,19 @@ function success(
       model: 'preview',
       truncated,
       analyzedPages: truncated ? 0 : result.document.pages,
+      parts,
     },
     durationMs: 4021,
     savedAt,
   };
+}
+
+function processing(
+  file: File,
+  stage: AnalysisStage,
+  progress: AnalysisProgress | null = null,
+): AnalysisState {
+  return { status: 'processing', file, stage, progress, startedAt: performance.now() };
 }
 
 export function getPreviewState(search: string): AnalysisState | undefined {
@@ -175,15 +195,21 @@ export function getPreviewState(search: string): AnalysisState | undefined {
     case 'demo':
       return success(DEMO);
     case 'worst':
-      return success(WORST, true);
+      return success(WORST, { truncated: true, parts: 4 });
     case 'empty':
       return success(EMPTY);
     case 'saved':
-      return success(DEMO, false, '2026-11-28T09:15:00.000Z');
+      return success(DEMO, { savedAt: '2026-11-28T09:15:00.000Z' });
+    case 'long':
+      return success(DEMO, { parts: 3 });
     case 'processing':
-      return { status: 'processing', file, stage: 'analyzing', startedAt: performance.now() };
+      return processing(file, 'analyzing');
     case 'retrying':
-      return { status: 'processing', file, stage: 'retrying', startedAt: performance.now() };
+      return processing(file, 'retrying');
+    case 'parts':
+      return processing(file, 'analyzing', { completed: 1, total: 3 });
+    case 'merging':
+      return processing(file, 'merging', { completed: 3, total: 3 });
     case 'error':
       return {
         status: 'error',

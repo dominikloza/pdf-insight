@@ -110,7 +110,7 @@ function useCopyFeedback(): [boolean, (text: string) => void] {
 
 /** F-05: czytelna prezentacja wyników, podgląd surowego JSON i pobranie pliku .json. */
 export function ResultView({ outcome, durationMs, savedAt, onReset }: ResultViewProps) {
-  const { result, truncated, analyzedPages } = outcome;
+  const { result, truncated, analyzedPages, parts } = outcome;
   const { document, entities } = result;
   const [tab, setTab] = useState<TabKey>('results');
   const [copied, copy] = useCopyFeedback();
@@ -166,11 +166,17 @@ export function ResultView({ outcome, durationMs, savedAt, onReset }: ResultView
           Plik: {truncateMiddle(document.fileName, 36)}
         </p>
 
+        {parts > 1 && (
+          <p className="mt-4 rounded-xl bg-accent-soft px-3 py-2 text-sm text-ink">
+            Długi dokument — przeanalizowano go w {parts} częściach, a wyniki połączono w jeden
+            raport.
+          </p>
+        )}
         {truncated && (
           <p className="mt-4 rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning-ink">
             {analyzedPages > 0
-              ? `Dokument jest długi — przeanalizowano strony 1–${String(analyzedPages)} z ${String(document.pages)}.`
-              : 'Dokument jest długi — przeanalizowano tylko początek pierwszej strony.'}
+              ? `Dokument przekracza limit analizy — przeanalizowano strony 1–${String(analyzedPages)} z ${String(document.pages)}.`
+              : 'Dokument przekracza limit analizy — przeanalizowano tylko początek pierwszej strony.'}
           </p>
         )}
 

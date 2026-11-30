@@ -45,6 +45,7 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
         durationMs,
         truncated: outcome.truncated,
         analyzedPages: outcome.analyzedPages,
+        parts: outcome.parts,
         result: outcome.result,
       });
     },
@@ -59,6 +60,7 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
         model: entry.model,
         truncated: entry.truncated,
         analyzedPages: entry.analyzedPages,
+        parts: entry.parts ?? 1,
       },
       entry.durationMs,
       entry.savedAt,
@@ -131,6 +133,7 @@ export function App({ initialState }: { initialState?: AnalysisState }) {
           <ProcessingState
             file={state.file}
             stage={state.stage}
+            progress={state.progress}
             startedAt={state.startedAt}
             onCancel={reset}
           />

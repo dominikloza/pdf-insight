@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiAnalysis } from '../lib/analysisSchema';
 import { AppError } from '../lib/errors';
-import { requestAnalysis } from './client';
+import { requestAnalysis, requestMerge } from './client';
 import { resolveApiUrl } from './config';
 
 const VALID: AiAnalysis = {
@@ -119,5 +119,32 @@ describe('resolveApiUrl (CLAUDE.md §3: adres tylko z VITE_API_URL)', () => {
 
   it.each([undefined, '', '   ', 'api.example.test'])('odrzuca %j błędem konfiguracji', (raw) => {
     expect(() => resolveApiUrl(raw)).toThrow(AppError);
+  });
+});
+
+describe('F-08: części i łączenie wyników', () => {
+  it('requestAnalysis z `part` wysyła numer części', async () => {
+    fetchFn.mockResolvedValueOnce(ok(VALID));
+    await requestAnalysis('fragment', { ...options(), part: { index: 2, total: 3 } });
+    expect(fetchFn.mock.calls[0]?.[1]?.body).toBe(
+      JSON.stringify({ text: 'fragment', part: { index: 2, total: 3 } }),
+    );
+  });
+
+  it('requestMerge: /api/merge, walidacja schematu łączenia i 1 retry', async () => {
+    const merged = { summary: VALID.summary, keyPoints: VALID.keyPoints };
+    fetchFn
+      .mockResolvedValueOnce(ok({ summary: 'Za krótko.', keyPoints: ['a'] }))
+      .mockResolvedValueOnce(ok(merged));
+    const request = {
+      language: 'pl' as const,
+      partials: [
+        { summary: 'A.', keyPoints: [] },
+        { summary: 'B.', keyPoints: [] },
+      ],
+    };
+    const result = await requestMerge(request, options());
+    expect(result).toEqual({ analysis: merged, model: 'gemini-test', attempts: 2 });
+    expect(fetchFn.mock.calls[0]?.[0]).toBe('https://api.example.test/api/merge');
   });
 });

@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AnalysisResponse } from '../api/client';
-import { analysisResultSchema, type AiAnalysis } from './analysisSchema';
-import { analyzeDocument, type AnalysisStage } from './analyzeDocument';
+import type { AnalysisResponse, ValidatedResponse } from '../api/client';
+import {
+  analysisResultSchema,
+  type AiAnalysis,
+  type DocumentPart,
+  type MergeRequest,
+  type MergeResult,
+} from './analysisSchema';
+import { analyzeDocument, type AnalysisProgress, type AnalysisStage } from './analyzeDocument';
 import { jsonFileName } from './download';
 import { AppError } from './errors';
 
@@ -16,22 +22,44 @@ const AI: AiAnalysis = {
 const pdfFile = () => new File(['%PDF-1.7 ...'], 'umowa.pdf', { type: 'application/pdf' });
 const PAGE = 'Umowa serwisowa zawarta pomiędzy stronami w Gdańsku.';
 
-function deps(pages: string[] = [PAGE, PAGE]) {
+const MERGED: MergeResult = {
+  summary: 'Połączone pierwsze. Połączone drugie. Połączone trzecie.',
+  keyPoints: ['x', 'y', 'z'],
+};
+
+function deps(pages: string[] = [PAGE, PAGE], chunkChars?: number) {
   const stages: AnalysisStage[] = [];
+  const progress: AnalysisProgress[] = [];
   const request = vi.fn(
-    (_text: string, options: { onRetry?: () => void }): Promise<AnalysisResponse> => {
-      options.onRetry?.();
-      return Promise.resolve({ analysis: AI, model: 'gemini-test', attempts: 2 });
+    (
+      _text: string,
+      options: { onRetry?: () => void; part?: DocumentPart },
+    ): Promise<AnalysisResponse> => {
+      if (!options.part) options.onRetry?.();
+      const title = options.part ? `Część ${String(options.part.index)}` : 'Umowa';
+      return Promise.resolve({
+        analysis: { ...AI, document: { ...AI.document, title } },
+        model: 'gemini-test',
+        attempts: 1,
+      });
     },
+  );
+  const merge = vi.fn<(request: MergeRequest) => Promise<ValidatedResponse<MergeResult>>>(() =>
+    Promise.resolve({ analysis: MERGED, model: 'gemini-merge', attempts: 1 }),
   );
   return {
     stages,
+    progress,
     request,
+    merge,
     value: {
       extract: () => Promise.resolve({ pages, pageCount: pages.length }),
       request,
+      merge,
       apiUrl: 'https://api.example.test',
+      chunkChars,
       onStage: (stage: AnalysisStage) => stages.push(stage),
+      onProgress: (next: AnalysisProgress) => progress.push(next),
     },
   };
 }
@@ -45,6 +73,7 @@ describe('analyzeDocument — pełny przepływ', () => {
     expect(outcome.result.document.fileName).toBe('umowa.pdf');
     expect(outcome.result.document.pages).toBe(2);
     expect(outcome.truncated).toBe(false);
+    expect(outcome.parts).toBe(1);
     expect(stages).toEqual(['reading', 'analyzing', 'retrying']);
   });
 
@@ -61,6 +90,53 @@ describe('analyzeDocument — pełny przepływ', () => {
     const error = await analyzeDocument(png, value).catch((caught: unknown) => caught);
     expect((error as AppError).code).toBe('FILE_TYPE');
     expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe('analyzeDocument — długi dokument w częściach (F-08)', () => {
+  const pages = Array.from({ length: 6 }, (_, i) => `Strona ${String(i + 1)}. ${PAGE}`);
+
+  it('dzieli tekst, analizuje każdą część z numerem i łączy wyniki', async () => {
+    const { value, request, merge, stages, progress } = deps(pages, 130);
+    const outcome = await analyzeDocument(pdfFile(), value);
+
+    expect(outcome.parts).toBe(3);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request.mock.calls.map(([, options]) => options.part)).toEqual([
+      { index: 1, total: 3 },
+      { index: 2, total: 3 },
+      { index: 3, total: 3 },
+    ]);
+    expect(merge).toHaveBeenCalledTimes(1);
+    expect(merge.mock.calls[0]?.[0]).toMatchObject({ language: 'pl' });
+    expect(merge.mock.calls[0]?.[0].partials).toHaveLength(3);
+
+    // Wynik: podsumowanie z łączenia, tytuł z pierwszej części, pełny schemat z §4.
+    expect(outcome.result.summary).toBe(MERGED.summary);
+    expect(outcome.result.document.title).toBe('Część 1');
+    expect(outcome.result.document.pages).toBe(6);
+    expect(analysisResultSchema.safeParse(outcome.result).success).toBe(true);
+    expect(outcome.model).toBe('gemini-merge');
+
+    expect(stages).toEqual(['reading', 'analyzing', 'merging']);
+    expect(progress.at(0)).toEqual({ completed: 0, total: 3 });
+    expect(progress.at(-1)).toEqual({ completed: 3, total: 3 });
+  });
+
+  it('błąd jednej części przerywa analizę bez wywołania łączenia', async () => {
+    const { value, request, merge } = deps(pages, 130);
+    request.mockImplementationOnce(() =>
+      Promise.reject(new AppError('RATE_LIMITED', 'Zbyt wiele żądań.', true)),
+    );
+    const error = await analyzeDocument(pdfFile(), value).catch((caught: unknown) => caught);
+    expect((error as AppError).code).toBe('RATE_LIMITED');
+    expect(merge).not.toHaveBeenCalled();
+  });
+
+  it('krótki dokument nie wywołuje łączenia', async () => {
+    const { value, merge } = deps([PAGE]);
+    await analyzeDocument(pdfFile(), value);
+    expect(merge).not.toHaveBeenCalled();
   });
 });
 
