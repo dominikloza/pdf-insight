@@ -74,4 +74,37 @@ Worker zwraca JSON → frontend waliduje Zod → przy błędzie 1 automatyczny r
 
 ### Tymczasowe ustępstwa (do usunięcia)
 
-- `vitest run --passWithNoTests` — tylko dopóki nie powstaną testy schematu Zod (Etap 2).
+- ~~`vitest run --passWithNoTests`~~ — usunięte w Etapie 2.
+
+### Repozytorium i deploy
+
+- Repo: https://github.com/dominikloza/pdf-insight (publiczne — wymóg darmowego GitHub Pages).
+- Pierwszy run: lint/test/build zielone, `configure-pages` czerwony, bo Pages nie było włączone (Settings → Pages → Source: GitHub Actions). Po włączeniu demo działa pod https://dominikloza.github.io/pdf-insight/.
+- `VITE_API_URL` nie da się ustawić jako pustej Repository variable — i nie trzeba: niezdefiniowane `vars.X` daje pusty string. Zmienną ustawimy po deployu Workera; frontend pokaże czytelny błąd konfiguracji, gdy jej brakuje.
+
+---
+
+## Etap 2 — Schemat Zod i testy (2026-11-30)
+
+### Prompt
+
+> Lecimy z 2 krokiem (schemat Zod w `src/lib/` zgodny z CLAUDE.md §4 + testy Vitest: przypadki poprawne,
+> braki danych jako null/[], błędne typy dokumentu, błędne daty i waluty).
+
+### Kluczowe decyzje
+
+- **Dwie warstwy schematu** (`src/lib/analysisSchema.ts`):
+  - `aiAnalysisSchema` — to, co generuje LLM, **bez** `fileName` i `pages`. Te wartości zna frontend (plik, pdf.js), więc model ich nie zgaduje — mniej miejsca na halucynacje.
+  - `analysisResultSchema` — pełna struktura z §4, eksportowana do `.json`. `buildAnalysisResult()` łączy oba źródła i ustala kolejność kluczy jak w specyfikacji.
+- **Brak informacji = jawne `null` / `[]`.** Brakujący klucz to błąd (model zgubił pole), a nie „brak danych”. Pusty string też jest błędem — zamiast `""` ma być `null`.
+- **Nieznane klucze są usuwane** (domyślne `z.object`), więc do UI i eksportu trafia wyłącznie to, co opisuje schemat.
+- **Daty:** `z.iso.date()` z Zod 4 sprawdza kalendarz (odrzuca `2026-02-30` i `2026-02-29`, akceptuje `2028-02-29`) — bez własnego parsera.
+- **Język i waluta: jawne listy kodów** (`src/lib/isoCodes.ts`) zamiast regexów — `"zz"` czy `"ABC"` mają poprawny kształt, ale nie są kodami ISO. Lista walut zawiera kilka niedawno wycofanych (BGN, HRK…), bo dokumenty mogą być starsze; pomija `XXX`/`XTS`.
+- **Podsumowanie 3–5 zdań — własny licznik zdań** (`src/lib/sentences.ts`). `Intl.Segmenter` dzieli po każdej kropce, więc „Przykład sp. z o.o.” czy „prof. Nowak” zawyżałyby liczbę zdań i poprawne odpowiedzi szłyby do retry. Heurystyka: granica = znak końca zdania + (koniec tekstu | spacja i wielka litera), z wyjątkiem inicjałów i tytułów. „r.” na końcu zdania (np. „do 31.12.2026 r. Wynagrodzenie…”) celowo **jest** granicą — to bardzo częsty polski wzorzec.
+- **Komunikaty błędów walidacji po polsku** (opcja `error` w Zod 4).
+- **Testy:** 75 przypadków w `analysisSchema.test.ts` i `sentences.test.ts`; `--passWithNoTests` usunięte z `npm test`.
+
+### Gdzie AI się pomyliło i jak to poprawiliśmy
+
+1. **Vitest na Windows: „Cannot read properties of undefined (reading 'config')”.** Wszystkie testy padały już na `describe`. Przyczyna: terminal startuje z `c:\…` (mała litera dysku), a Vitest rozwiązuje moduły jako `C:/…` — w pulach `forks`/`threads` moduł `vitest` ładował się dwukrotnie. Pierwsza próba (`test.root` z wielką literą) **nie zadziałała**, bo konfiguracja ładuje się po starcie procesu. Diagnoza: uruchomienie z `C:\` → 75/75 zielone. Rozwiązanie: `pool: 'vmThreads'` tylko na `win32`; CI na Linuksie zostaje przy `forks`.
+2. **`z.number().finite()` jest w Zod 4 przestarzałe** (wyłapał to ESLint `no-deprecated`) — `z.number()` sam odrzuca `NaN`/`Infinity`, co potwierdzają testy.
