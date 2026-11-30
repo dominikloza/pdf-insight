@@ -62,16 +62,26 @@ const dateEntitySchema = z.object({
   context: nonEmptyString,
 });
 
+// Opisy (.describe) trafiają przez z.toJSONSchema() do schematu wysyłanego do LLM jako instrukcje
+// dla poszczególnych pól — dlatego są po angielsku (język promptu), a nie po polsku (język UI).
 const aiDocumentSchema = z.object({
-  language: languageSchema,
-  type: documentTypeSchema,
-  title: nonEmptyString.nullable(),
-  date: isoDateOrNull,
+  language: languageSchema.describe('ISO 639-1 code of the main language of the document.'),
+  type: documentTypeSchema.describe(
+    'Document category: faktura (invoice), umowa (contract/agreement), oferta (offer/quote), raport (report), inne (anything else).',
+  ),
+  title: nonEmptyString
+    .nullable()
+    .describe('Title exactly as stated in the document, or null if the document has no title.'),
+  date: isoDateOrNull.describe(
+    'Main date of the document (issue/signing date) as YYYY-MM-DD, or null if not stated.',
+  ),
 });
 
 export const aiAnalysisSchema = z.object({
   document: aiDocumentSchema,
-  summary: summarySchema,
+  summary: summarySchema.describe(
+    `Summary of ${String(SUMMARY_MIN_SENTENCES)} to ${String(SUMMARY_MAX_SENTENCES)} full sentences in the document's language, using only facts stated in the document.`,
+  ),
   keyPoints: z
     .array(nonEmptyString)
     .min(KEY_POINTS_MIN, {
@@ -79,14 +89,25 @@ export const aiAnalysisSchema = z.object({
     })
     .max(KEY_POINTS_MAX, {
       error: `Dozwolone jest najwyżej ${String(KEY_POINTS_MAX)} kluczowych punktów.`,
-    }),
+    })
+    .describe('Most important facts from the document, short phrases in the document language.'),
   entities: z.object({
-    organizations: z.array(nonEmptyString),
-    people: z.array(nonEmptyString),
-    amounts: z.array(amountSchema),
-    dates: z.array(dateEntitySchema),
+    organizations: z
+      .array(nonEmptyString)
+      .describe('Names of companies and institutions mentioned in the document.'),
+    people: z.array(nonEmptyString).describe('Full names of people mentioned in the document.'),
+    amounts: z
+      .array(amountSchema)
+      .describe(
+        'Monetary amounts: numeric value (dot as decimal separator), ISO 4217 currency, short context.',
+      ),
+    dates: z
+      .array(dateEntitySchema)
+      .describe('Dates mentioned in the document as YYYY-MM-DD with short context.'),
   }),
-  keywords: z.array(nonEmptyString),
+  keywords: z
+    .array(nonEmptyString)
+    .describe('Up to 10 keywords describing the topic of the document.'),
 });
 
 export const analysisResultSchema = aiAnalysisSchema.extend({
