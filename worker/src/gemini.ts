@@ -1,7 +1,12 @@
 import { z } from 'zod';
-import { aiAnalysisSchema } from '../../src/lib/analysisSchema';
+import {
+  aiAnalysisSchema,
+  mergeResultSchema,
+  type DocumentPart,
+  type MergeRequest,
+} from '../../src/lib/analysisSchema';
 import { ApiError } from './http';
-import { SYSTEM_PROMPT, buildUserPrompt } from './prompt';
+import { MERGE_SYSTEM_PROMPT, SYSTEM_PROMPT, buildMergePrompt, buildUserPrompt } from './prompt';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type JsonObject = Record<string, JsonValue>;
@@ -48,6 +53,8 @@ export function toGeminiSchema(schema: JsonValue): JsonValue {
 }
 
 export const GEMINI_RESPONSE_SCHEMA = toGeminiSchema(z.toJSONSchema(aiAnalysisSchema) as JsonValue);
+/** F-08: schemat kroku łączenia (tylko summary + keyPoints) — również generowany z Zod. */
+export const GEMINI_MERGE_SCHEMA = toGeminiSchema(z.toJSONSchema(mergeResultSchema) as JsonValue);
 
 const geminiResponseSchema = z.object({
   candidates: z
@@ -75,10 +82,10 @@ const BLOCKED_FINISH_REASONS = new Set([
   'SPII',
 ]);
 
-export interface GenerateOptions {
+/** Konfiguracja wywołania Gemini wspólna dla analizy i łączenia wyników. */
+export interface GeminiConfig {
   apiKey: string;
   models: readonly string[];
-  text: string;
   fetchFn: typeof fetch;
   timeoutMs: number;
   /** Opcjonalny poziom „myślenia” Gemini 3+ (MINIMAL/LOW/MEDIUM/HIGH); brak = domyślne zachowanie modelu. */
@@ -127,17 +134,44 @@ function extractAnalysis(payload: unknown): unknown {
   }
 }
 
+/** Analiza dokumentu albo jego fragmentu (F-08: `part`). */
+export function generateAnalysis(
+  config: GeminiConfig,
+  input: { text: string; part?: DocumentPart },
+): Promise<GenerateResult> {
+  return callGemini(config, {
+    systemPrompt: SYSTEM_PROMPT,
+    userPrompt: buildUserPrompt(input.text, input.part),
+    responseSchema: GEMINI_RESPONSE_SCHEMA,
+  });
+}
+
+/** F-08: połączenie cząstkowych podsumowań w jedno (krok „reduce”). */
+export function generateMerge(
+  config: GeminiConfig,
+  request: MergeRequest,
+): Promise<GenerateResult> {
+  return callGemini(config, {
+    systemPrompt: MERGE_SYSTEM_PROMPT,
+    userPrompt: buildMergePrompt(request),
+    responseSchema: GEMINI_MERGE_SCHEMA,
+  });
+}
+
 /**
  * Wywołuje Gemini (generateContent + Structured Output). Przy 429/5xx próbuje kolejnego modelu z listy —
  * każdy model ma osobny limit darmowego planu, co zwiększa dostępność demo.
  */
-export async function generateAnalysis(options: GenerateOptions): Promise<GenerateResult> {
+async function callGemini(
+  options: GeminiConfig,
+  prompt: { systemPrompt: string; userPrompt: string; responseSchema: JsonValue },
+): Promise<GenerateResult> {
   const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-    contents: [{ role: 'user', parts: [{ text: buildUserPrompt(options.text) }] }],
+    systemInstruction: { parts: [{ text: prompt.systemPrompt }] },
+    contents: [{ role: 'user', parts: [{ text: prompt.userPrompt }] }],
     generationConfig: {
       responseMimeType: 'application/json',
-      responseJsonSchema: GEMINI_RESPONSE_SCHEMA,
+      responseJsonSchema: prompt.responseSchema,
       // Tokeny „myślenia” wliczają się do limitu wyjścia — z thinkingiem dajemy większy zapas.
       maxOutputTokens: options.thinkingLevel ? 16384 : 8192,
       ...(options.thinkingLevel && { thinkingConfig: { thinkingLevel: options.thinkingLevel } }),

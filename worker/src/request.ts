@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  documentPartSchema,
+  mergeRequestSchema,
+  type DocumentPart,
+  type MergeRequest,
+} from '../../src/lib/analysisSchema';
 import { ApiError } from './http';
 
 /**
@@ -9,20 +15,19 @@ export const MAX_BODY_BYTES = 1_000_000;
 
 const analyzeRequestSchema = z.object({
   text: z.string().trim().min(1),
+  part: documentPartSchema.optional(),
 });
 
 export interface AnalyzeRequest {
   text: string;
+  part?: DocumentPart;
 }
 
 /**
  * Wymuszanie limitów po stronie backendu (CLAUDE.md §5.3) — frontend da się obejść (np. curl),
- * więc Worker niezależnie sprawdza typ treści, rozmiar body i długość tekstu.
+ * więc Worker niezależnie sprawdza typ treści i rozmiar body, zanim cokolwiek sparsuje.
  */
-export async function readAnalyzeRequest(
-  request: Request,
-  maxTextChars: number,
-): Promise<AnalyzeRequest> {
+async function readJsonBody(request: Request): Promise<unknown> {
   const contentType = request.headers.get('Content-Type') ?? '';
   if (!contentType.toLowerCase().startsWith('application/json')) {
     throw new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Żądanie musi mieć typ application/json.');
@@ -38,14 +43,18 @@ export async function readAnalyzeRequest(
     throw new ApiError(413, 'PAYLOAD_TOO_LARGE', 'Przesłane dane są zbyt duże.');
   }
 
-  let json: unknown;
   try {
-    json = JSON.parse(raw);
+    return JSON.parse(raw) as unknown;
   } catch {
     throw new ApiError(400, 'INVALID_REQUEST', 'Nieprawidłowy format żądania (oczekiwano JSON).');
   }
+}
 
-  const parsed = analyzeRequestSchema.safeParse(json);
+export async function readAnalyzeRequest(
+  request: Request,
+  maxTextChars: number,
+): Promise<AnalyzeRequest> {
+  const parsed = analyzeRequestSchema.safeParse(await readJsonBody(request));
   if (!parsed.success) {
     throw new ApiError(400, 'INVALID_REQUEST', 'Żądanie musi zawierać niepusty tekst dokumentu.');
   }
@@ -58,5 +67,14 @@ export async function readAnalyzeRequest(
     );
   }
 
-  return { text: parsed.data.text };
+  return parsed.data;
+}
+
+/** F-08: żądanie połączenia wyników fragmentów (2–4 cząstkowe podsumowania z limitami długości). */
+export async function readMergeRequest(request: Request): Promise<MergeRequest> {
+  const parsed = mergeRequestSchema.safeParse(await readJsonBody(request));
+  if (!parsed.success) {
+    throw new ApiError(400, 'INVALID_REQUEST', 'Nieprawidłowe dane do połączenia wyników.');
+  }
+  return parsed.data;
 }

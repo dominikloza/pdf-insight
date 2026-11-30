@@ -19,11 +19,12 @@
   },
 
   // Podstawowy rate limiting per IP (CLAUDE.md §5.3). Okres może wynosić tylko 10 lub 60 s.
+  // 15/min: długi dokument (F-08) to do 4 fragmentów + 1 łączenie (+ ewentualne retry).
   "ratelimits": [
     {
       "name": "RATE_LIMITER",
       "namespace_id": "1001",
-      "simple": { "limit": 10, "period": 60 },
+      "simple": { "limit": 15, "period": 60 },
     },
   ],
 }

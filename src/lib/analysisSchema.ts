@@ -123,6 +123,43 @@ export const analysisResultSchema = aiAnalysisSchema.extend({
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 export type AiAnalysis = z.infer<typeof aiAnalysisSchema>;
 export type AnalysisResult = z.infer<typeof analysisResultSchema>;
+export type LanguageCode = z.infer<typeof languageSchema>;
+
+/*
+ * F-08: długie dokumenty. Kontrakt wspólny dla frontendu i Workera — obie strony walidują te same schematy.
+ */
+
+/** Najwięcej fragmentów jednego dokumentu (≈ 4 × 100 tys. znaków); dłuższy tekst jest przycinany z informacją w UI. */
+export const MAX_DOCUMENT_PARTS = 4;
+
+/** „To jest część `index` z `total`” — dołączane do żądania analizy fragmentu. */
+export const documentPartSchema = z
+  .object({
+    index: z.number().int().min(1),
+    total: z.number().int().min(2).max(MAX_DOCUMENT_PARTS),
+  })
+  .refine((part) => part.index <= part.total, { error: 'Numer części większy niż liczba części.' });
+
+export type DocumentPart = z.infer<typeof documentPartSchema>;
+
+/** Wynik kroku „reduce”: jedno podsumowanie i punkty kluczowe dla całego dokumentu. */
+export const mergeResultSchema = aiAnalysisSchema.pick({ summary: true, keyPoints: true });
+export type MergeResult = z.infer<typeof mergeResultSchema>;
+
+/** Żądanie łączenia: cząstkowe podsumowania (pochodne niezaufanego dokumentu — limity długości). */
+export const mergeRequestSchema = z.object({
+  language: languageSchema,
+  partials: z
+    .array(
+      z.object({
+        summary: z.string().trim().min(1).max(4000),
+        keyPoints: z.array(z.string().trim().min(1).max(600)).max(10),
+      }),
+    )
+    .min(2)
+    .max(MAX_DOCUMENT_PARTS),
+});
+export type MergeRequest = z.infer<typeof mergeRequestSchema>;
 
 /** Łączy odpowiedź AI z faktami znanymi frontendowi. Kolejność kluczy zgodna z §4. */
 export function buildAnalysisResult(

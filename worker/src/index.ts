@@ -1,10 +1,19 @@
 import { corsHeaders, isOriginAllowed, parseAllowedOrigins } from './cors';
 import type { WorkerEnv } from './env';
-import { generateAnalysis, parseThinkingLevel, type GenerateResult } from './gemini';
+import {
+  generateAnalysis,
+  generateMerge,
+  parseThinkingLevel,
+  type GeminiConfig,
+  type GenerateResult,
+} from './gemini';
 import { ApiError, errorResponse, jsonResponse } from './http';
-import { readAnalyzeRequest } from './request';
+import { readAnalyzeRequest, readMergeRequest } from './request';
 
 const ANALYZE_PATH = '/api/analyze';
+/** F-08: łączenie wyników fragmentów długiego dokumentu. */
+const MERGE_PATH = '/api/merge';
+const API_PATHS = new Set([ANALYZE_PATH, MERGE_PATH]);
 const HEALTH_PATH = '/health';
 /** DoD: wynik w < 30 s. Zostawiamy zapas na odczyt PDF i transfer. */
 const AI_TIMEOUT_MS = 25_000;
@@ -26,11 +35,12 @@ function parseMaxTextChars(value: string): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_TEXT_CHARS;
 }
 
-async function handleAnalyze(
+/** Wspólne dla obu endpointów AI: rate limit per IP i kompletna konfiguracja serwera. */
+async function prepareGemini(
   request: Request,
   env: WorkerEnv,
   deps: Dependencies,
-): Promise<GenerateResult> {
+): Promise<GeminiConfig> {
   // Klucz limitu: IP klienta (nagłówek ustawiany przez Cloudflare, nie do podrobienia przez klienta).
   const clientIp = request.headers.get('CF-Connecting-IP') ?? 'unknown';
   const { success } = await env.RATE_LIMITER.limit({ key: clientIp });
@@ -50,15 +60,27 @@ async function handleAnalyze(
     throw new ApiError(500, 'SERVER_MISCONFIGURED', 'Serwer nie jest poprawnie skonfigurowany.');
   }
 
-  const { text } = await readAnalyzeRequest(request, parseMaxTextChars(env.MAX_TEXT_CHARS));
-  return generateAnalysis({
+  return {
     apiKey,
     models,
-    text,
     fetchFn: deps.fetchFn,
     timeoutMs: AI_TIMEOUT_MS,
     thinkingLevel: parseThinkingLevel(env.GEMINI_THINKING_LEVEL),
-  });
+  };
+}
+
+async function handleApi(
+  path: string,
+  request: Request,
+  env: WorkerEnv,
+  deps: Dependencies,
+): Promise<GenerateResult> {
+  const config = await prepareGemini(request, env, deps);
+  if (path === MERGE_PATH) {
+    return generateMerge(config, await readMergeRequest(request));
+  }
+  const input = await readAnalyzeRequest(request, parseMaxTextChars(env.MAX_TEXT_CHARS));
+  return generateAnalysis(config, input);
 }
 
 export async function handleRequest(
@@ -76,7 +98,7 @@ export async function handleRequest(
       return jsonResponse({ status: 'ok' }, 200, cors);
     }
 
-    if (url.pathname !== ANALYZE_PATH) {
+    if (!API_PATHS.has(url.pathname)) {
       throw new ApiError(404, 'NOT_FOUND', 'Nie znaleziono zasobu.');
     }
 
@@ -95,7 +117,7 @@ export async function handleRequest(
     }
 
     // Nagłówki CORS muszą być także na odpowiedzi 200 — inaczej przeglądarka ją zablokuje.
-    return jsonResponse(await handleAnalyze(request, env, deps), 200, cors);
+    return jsonResponse(await handleApi(url.pathname, request, env, deps), 200, cors);
   } catch (error) {
     if (error instanceof ApiError) {
       const headers = new Headers(cors);
