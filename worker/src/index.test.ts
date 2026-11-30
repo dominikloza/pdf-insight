@@ -162,6 +162,27 @@ describe('wywołanie Gemini', () => {
     expect(sent.contents[0]?.parts[0]?.text).toContain('<document_content>\nTreść umowy\n');
   });
 
+  it('GEMINI_THINKING_LEVEL trafia do thinkingConfig (z większym limitem wyjścia)', async () => {
+    env.GEMINI_THINKING_LEVEL = 'medium';
+    fetchFn.mockResolvedValueOnce(geminiOk());
+    await analyze({ text: 'x' });
+    const sent = JSON.parse(fetchFn.mock.calls[0]?.[1]?.body as string) as {
+      generationConfig: { thinkingConfig?: { thinkingLevel: string }; maxOutputTokens: number };
+    };
+    expect(sent.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'MEDIUM' });
+    expect(sent.generationConfig.maxOutputTokens).toBe(16384);
+  });
+
+  it('nieznany lub pusty GEMINI_THINKING_LEVEL → brak thinkingConfig', async () => {
+    env.GEMINI_THINKING_LEVEL = 'turbo';
+    fetchFn.mockResolvedValueOnce(geminiOk());
+    await analyze({ text: 'x' });
+    const sent = JSON.parse(fetchFn.mock.calls[0]?.[1]?.body as string) as {
+      generationConfig: Record<string, unknown>;
+    };
+    expect(sent.generationConfig).not.toHaveProperty('thinkingConfig');
+  });
+
   it('klucz API nie trafia do odpowiedzi dla klienta', async () => {
     fetchFn.mockResolvedValueOnce(geminiOk());
     const response = await analyze({ text: 'x' });

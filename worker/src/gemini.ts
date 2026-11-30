@@ -81,6 +81,16 @@ export interface GenerateOptions {
   text: string;
   fetchFn: typeof fetch;
   timeoutMs: number;
+  /** Opcjonalny poziom „myślenia” Gemini 3+ (MINIMAL/LOW/MEDIUM/HIGH); brak = domyślne zachowanie modelu. */
+  thinkingLevel?: ThinkingLevel;
+}
+
+export const THINKING_LEVELS = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH'] as const;
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+
+export function parseThinkingLevel(value: string | undefined): ThinkingLevel | undefined {
+  const normalized = value?.trim().toUpperCase();
+  return THINKING_LEVELS.find((level) => level === normalized);
 }
 
 export interface GenerateResult {
@@ -128,7 +138,9 @@ export async function generateAnalysis(options: GenerateOptions): Promise<Genera
     generationConfig: {
       responseMimeType: 'application/json',
       responseJsonSchema: GEMINI_RESPONSE_SCHEMA,
-      maxOutputTokens: 8192,
+      // Tokeny „myślenia” wliczają się do limitu wyjścia — z thinkingiem dajemy większy zapas.
+      maxOutputTokens: options.thinkingLevel ? 16384 : 8192,
+      ...(options.thinkingLevel && { thinkingConfig: { thinkingLevel: options.thinkingLevel } }),
     },
   });
 

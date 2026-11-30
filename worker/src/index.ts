@@ -1,6 +1,6 @@
 import { corsHeaders, isOriginAllowed, parseAllowedOrigins } from './cors';
 import type { WorkerEnv } from './env';
-import { generateAnalysis, type GenerateResult } from './gemini';
+import { generateAnalysis, parseThinkingLevel, type GenerateResult } from './gemini';
 import { ApiError, errorResponse, jsonResponse } from './http';
 import { readAnalyzeRequest } from './request';
 
@@ -57,6 +57,7 @@ async function handleAnalyze(
     text,
     fetchFn: deps.fetchFn,
     timeoutMs: AI_TIMEOUT_MS,
+    thinkingLevel: parseThinkingLevel(env.GEMINI_THINKING_LEVEL),
   });
 }
 

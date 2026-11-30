@@ -71,7 +71,9 @@ const aiDocumentSchema = z.object({
   ),
   title: nonEmptyString
     .nullable()
-    .describe('Title exactly as stated in the document, or null if the document has no title.'),
+    .describe(
+      "The document's own title from its main heading (usually on the first page), or null if it has none. Not a running page header/footer, not a file name.",
+    ),
   date: isoDateOrNull.describe(
     'Main date of the document (issue/signing date) as YYYY-MM-DD, or null if not stated.',
   ),

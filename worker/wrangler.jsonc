@@ -13,6 +13,9 @@
     // Kolejność = priorytet. Przy 429/5xx Worker próbuje następnego modelu (osobne limity darmowego planu).
     "GEMINI_MODELS": "gemini-3.5-flash-lite,gemini-3.1-flash-lite",
     "MAX_TEXT_CHARS": "120000",
+    // Pomiar na pliku testowym (pułapka „budżet 250 000 vs wynagrodzenie 184 500”): LOW 6/10 błędów,
+    // domyślnie ~2/12, MEDIUM 0/6 przy ~6 s odpowiedzi. Szczegóły w AI_LOG (Etap 5).
+    "GEMINI_THINKING_LEVEL": "MEDIUM",
   },
 
   // Podstawowy rate limiting per IP (CLAUDE.md §5.3). Okres może wynosić tylko 10 lub 60 s.

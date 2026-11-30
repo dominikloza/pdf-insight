@@ -12,5 +12,7 @@ export interface WorkerEnv {
   GEMINI_MODELS: string;
   /** Maksymalna długość tekstu dokumentu w znakach. */
   MAX_TEXT_CHARS: string;
+  /** Opcjonalnie: MINIMAL | LOW | MEDIUM | HIGH — poziom „myślenia” Gemini (jakość kosztem czasu). */
+  GEMINI_THINKING_LEVEL?: string;
   RATE_LIMITER: RateLimit;
 }
